@@ -43,6 +43,26 @@ export default function BonusActualView() {
     );
   }
 
+  // 「1-6月」「7-12月」のように、1年を複数のボーナス期間に分けて運用している
+  // 場合に、矢印で年単位ではなく期間単位(半年ごと)に送れるようにする。
+  // 開始月の早い順に並べ、最後の期間の次は翌年の最初の期間、最初の期間の前は
+  // 前年の最後の期間に送る(期間が1つしか無ければ従来通り年の前後移動になる)。
+  const sortedPeriods = [...bonusPeriods].sort((a, b) => a.startMonth - b.startMonth);
+  const currentPeriodIndex = sortedPeriods.findIndex((p) => p.id === period.id);
+
+  function goToAdjacentPeriod(direction: -1 | 1) {
+    const targetIndex = currentPeriodIndex + direction;
+    if (targetIndex >= 0 && targetIndex < sortedPeriods.length) {
+      navigate(`/bonus-actual/${sortedPeriods[targetIndex].id}/${year}`, { replace: true });
+    } else if (targetIndex < 0) {
+      const last = sortedPeriods[sortedPeriods.length - 1];
+      navigate(`/bonus-actual/${last.id}/${year - 1}`, { replace: true });
+    } else {
+      const first = sortedPeriods[0];
+      navigate(`/bonus-actual/${first.id}/${year + 1}`, { replace: true });
+    }
+  }
+
   const { start, end } = bonusPeriodRange(period, year);
   const plans = bonusCategoryPlans.filter((p) => p.bonusPeriodID === period.id && p.year === year);
   const totalPlanned = bonusCategoryPlanTotal(period.id, year, bonusCategoryPlans);
@@ -71,21 +91,13 @@ export default function BonusActualView() {
       <h1 className="screen-title">ボーナス予実</h1>
 
       <div className="month-picker">
-        <button
-          type="button"
-          aria-label="前年"
-          onClick={() => navigate(`/bonus-actual/${period.id}/${year - 1}`, { replace: true })}
-        >
+        <button type="button" aria-label="前の期間" onClick={() => goToAdjacentPeriod(-1)}>
           ‹
         </button>
         <strong>
           {period.label}({year}年)
         </strong>
-        <button
-          type="button"
-          aria-label="翌年"
-          onClick={() => navigate(`/bonus-actual/${period.id}/${year + 1}`, { replace: true })}
-        >
+        <button type="button" aria-label="次の期間" onClick={() => goToAdjacentPeriod(1)}>
           ›
         </button>
       </div>
