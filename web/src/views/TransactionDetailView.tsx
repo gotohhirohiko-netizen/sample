@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "../lib/db";
@@ -40,25 +40,15 @@ export default function TransactionDetailView() {
   const [merchant, setMerchant] = useState<string | null>(null);
   const [amount, setAmount] = useState<string | null>(null);
   const [splitOriginalAmount, setSplitOriginalAmount] = useState<string | null>(null);
-  const [splitMode, setSplitMode] = useState<"calc" | "free">("calc");
-  const [splitPeopleCount, setSplitPeopleCount] = useState(2);
+  // 人数欄は入力途中(空文字など)もそのまま保持できるよう、確定値(transaction.splitPeopleCount)
+  // とは別に生の入力文字列として持つ。選択した入力方法(人数で計算/自由入力)自体や
+  // 人数の確定値は取引レコードに保存するため、ここにはローカルstateを持たない
+  // (画面の開き直しやisSplitBillのON/OFFをまたいで選択内容を覚えておくため)。
   const [splitPeopleCountInput, setSplitPeopleCountInput] = useState<string | null>(null);
   const [memo, setMemo] = useState<string | null>(null);
   const [appliedCount, setAppliedCount] = useState<number | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [exclusionAppliedCount, setExclusionAppliedCount] = useState<number | null>(null);
-
-  // 画面を開いた時点で既に割り勘が設定済みの取引は、既存の自己負担額(amount)を
-  // 尊重して自由入力から始める(「人数で計算」を既定にすると金額欄がロックされ、
-  // 保存済みの金額が無言で人数割りの値に上書きされうる)。この画面を開いてから
-  // 初めて割り勘をONにする場合は、従来通り「人数で計算」を既定にして分かりやすい
-  // 変化を見せる。取引を切り替えた時だけ判定したいため、依存はidのみにする。
-  useEffect(() => {
-    if (transaction) {
-      setSplitMode(transaction.isSplitBill ? "free" : "calc");
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [transaction?.id]);
 
   if (
     !transaction ||
@@ -99,7 +89,9 @@ export default function TransactionDetailView() {
   const currentSplitOriginalAmount =
     splitOriginalAmount ??
     (transaction.splitOriginalAmount != null ? String(transaction.splitOriginalAmount) : "");
-  const currentSplitPeopleCountInput = splitPeopleCountInput ?? String(splitPeopleCount);
+  const currentSplitPeopleCountInput =
+    splitPeopleCountInput ?? String(transaction.splitPeopleCount ?? 2);
+  const currentSplitMode = transaction.splitMode ?? "calc";
   const currentMemo = memo ?? transaction.memo ?? "";
 
   async function saveField(field: Partial<Transaction>) {
@@ -260,21 +252,34 @@ export default function TransactionDetailView() {
 
   async function handleSplitBillChange(isSplitBill: boolean) {
     if (!transaction) return;
+    if (!isSplitBill) {
+      // OFFにしても合計金額・入力方法・人数は保持し、再度ONにした時に復元できるようにする
+      await db.transactions.update(transaction.id, { isSplitBill: false });
+      return;
+    }
     const total = transaction.splitOriginalAmount ?? transaction.amount;
+    const mode = transaction.splitMode ?? "calc";
+    const peopleCount = transaction.splitPeopleCount ?? 2;
     await db.transactions.update(transaction.id, {
-      isSplitBill,
-      splitOriginalAmount: isSplitBill ? total : null,
-      amount: isSplitBill && splitMode === "calc" ? computeSplitShare(total, splitPeopleCount) : transaction.amount,
+      isSplitBill: true,
+      splitOriginalAmount: total,
+      splitMode: mode,
+      splitPeopleCount: peopleCount,
+      amount: mode === "calc" ? computeSplitShare(total, peopleCount) : transaction.amount,
     });
     // 計算結果を画面に反映させるため、金額欄の手入力による上書きをクリアする
     setAmount(null);
   }
 
   async function handleSplitModeChange(mode: "calc" | "free") {
-    setSplitMode(mode);
-    if (!transaction || mode !== "calc") return;
+    if (!transaction) return;
     const total = transaction.splitOriginalAmount ?? transaction.amount;
-    await db.transactions.update(transaction.id, { amount: computeSplitShare(total, splitPeopleCount) });
+    const peopleCount = transaction.splitPeopleCount ?? 2;
+    await db.transactions.update(transaction.id, {
+      splitMode: mode,
+      splitPeopleCount: peopleCount,
+      amount: mode === "calc" ? computeSplitShare(total, peopleCount) : transaction.amount,
+    });
     setAmount(null);
   }
 
@@ -283,9 +288,11 @@ export default function TransactionDetailView() {
     const parsed = Number(text);
     if (!transaction || !Number.isFinite(parsed) || parsed < 1) return;
     const safePeople = Math.floor(parsed);
-    setSplitPeopleCount(safePeople);
     const total = transaction.splitOriginalAmount ?? transaction.amount;
-    db.transactions.update(transaction.id, { amount: computeSplitShare(total, safePeople) });
+    db.transactions.update(transaction.id, {
+      splitPeopleCount: safePeople,
+      amount: computeSplitShare(total, safePeople),
+    });
     setAmount(null);
   }
 
@@ -298,8 +305,8 @@ export default function TransactionDetailView() {
     if (!transaction) return;
     const value = currentSplitOriginalAmount === "" ? null : Number(currentSplitOriginalAmount);
     const patch: Partial<Transaction> = { splitOriginalAmount: value };
-    if (splitMode === "calc" && value != null) {
-      patch.amount = computeSplitShare(value, splitPeopleCount);
+    if (transaction.splitMode === "calc" && value != null) {
+      patch.amount = computeSplitShare(value, transaction.splitPeopleCount ?? 2);
     }
     await db.transactions.update(transaction.id, patch);
     if (patch.amount != null) setAmount(null);
@@ -375,9 +382,9 @@ export default function TransactionDetailView() {
           value={currentAmount}
           onChange={(e) => setAmount(e.target.value)}
           onBlur={() => saveField({ amount: Number(currentAmount) })}
-          readOnly={!!transaction.isSplitBill && splitMode === "calc"}
+          readOnly={!!transaction.isSplitBill && currentSplitMode === "calc"}
         />
-        {transaction.isSplitBill && splitMode === "calc" && (
+        {transaction.isSplitBill && currentSplitMode === "calc" && (
           <p className="muted">割り勘の「人数で計算」がONのため、下の割り勘欄から自動計算されます</p>
         )}
       </div>
@@ -521,14 +528,14 @@ export default function TransactionDetailView() {
               <div className="button-row">
                 <button
                   type="button"
-                  className={splitMode === "calc" ? "btn-primary" : "btn-secondary"}
+                  className={currentSplitMode === "calc" ? "btn-primary" : "btn-secondary"}
                   onClick={() => handleSplitModeChange("calc")}
                 >
                   人数で計算
                 </button>
                 <button
                   type="button"
-                  className={splitMode === "free" ? "btn-primary" : "btn-secondary"}
+                  className={currentSplitMode === "free" ? "btn-primary" : "btn-secondary"}
                   onClick={() => handleSplitModeChange("free")}
                 >
                   自由入力
@@ -544,7 +551,7 @@ export default function TransactionDetailView() {
                 onBlur={saveSplitOriginalAmount}
               />
 
-              {splitMode === "calc" ? (
+              {currentSplitMode === "calc" ? (
                 <>
                   <label htmlFor="splitPeopleCount">人数(自分を含む)</label>
                   <input

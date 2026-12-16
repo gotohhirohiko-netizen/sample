@@ -109,6 +109,10 @@ export interface Transaction {
   isBonusIncome: boolean; // ボーナス収入(賞与等)かどうか。trueの場合、月次サマリーの収入集計から除外する
   isSplitBill: boolean; // 割り勘(複数人で費用を分担した支払い)かどうか
   splitOriginalAmount: number | null; // 割り勘前の合計金額(参考情報。家計の集計にはamount=自己負担分を使用する)
+  /** 割り勘の金額入力方法。"calc"は合計金額÷人数で自己負担額を自動計算、"free"は自己負担額を直接入力。
+   * isSplitBillのON/OFFや画面の開き直しをまたいで選択内容を覚えておけるよう、取引自体に保存する */
+  splitMode: "calc" | "free" | null;
+  splitPeopleCount: number | null; // splitMode="calc"の場合の人数(自分を含む)
 }
 
 /**

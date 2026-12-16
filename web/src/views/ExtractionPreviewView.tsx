@@ -328,6 +328,8 @@ export default function ExtractionPreviewView() {
         isBonusIncome: item.isBonusIncome,
         isSplitBill: item.isSplitBill,
         splitOriginalAmount: item.splitOriginalAmount,
+        splitMode: item.isSplitBill ? item.splitMode : null,
+        splitPeopleCount: item.isSplitBill ? item.splitPeopleCount : null,
       };
       await db.transactions.add(transaction);
 
