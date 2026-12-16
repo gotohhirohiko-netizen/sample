@@ -46,7 +46,11 @@ interface PreviewItem {
   splitOriginalAmount: number | null;
   /** 割り勘の金額入力方法。"calc"は合計金額÷人数で自己負担額を自動計算、"free"は自己負担額を直接入力 */
   splitMode: "calc" | "free";
-  splitPeopleCount: number; // splitMode="calc"の場合の人数(自分を含む)
+  splitPeopleCount: number; // splitMode="calc"の場合の人数(自分を含む)。計算に使う確定値
+  /** 人数入力欄の表示文字列。入力途中(空文字など)もそのまま保持できるようにするため
+   * splitPeopleCountとは別に持つ(直接splitPeopleCountに丸めてしまうと、入力済みの
+   * 桁を消せなくなる) */
+  splitPeopleCountInput: string;
   /** 定常費用の区分(店名単位の設定。未設定はnull=比例費用) */
   recurringType: RecurringOverrideType | null;
 }
@@ -248,6 +252,7 @@ export default function ExtractionPreviewView() {
             splitOriginalAmount: null,
             splitMode: "calc",
             splitPeopleCount: 2,
+            splitPeopleCountInput: "2",
             recurringType: resolvedRecurringType === "spontaneous" ? null : resolvedRecurringType,
           });
         });
@@ -546,6 +551,7 @@ export default function ExtractionPreviewView() {
                               updateItem(item.key, {
                                 isSplitBill: checked,
                                 splitOriginalAmount: checked ? total : null,
+                                splitPeopleCountInput: String(item.splitPeopleCount),
                                 amount:
                                   checked && item.splitMode === "calc"
                                     ? computeSplitShare(total, item.splitPeopleCount)
@@ -565,6 +571,7 @@ export default function ExtractionPreviewView() {
                                 onClick={() =>
                                   updateItem(item.key, {
                                     splitMode: "calc",
+                                    splitPeopleCountInput: String(item.splitPeopleCount),
                                     amount: computeSplitShare(
                                       item.splitOriginalAmount ?? item.amount,
                                       item.splitPeopleCount
@@ -607,16 +614,28 @@ export default function ExtractionPreviewView() {
                                   id={`split-people-${item.key}`}
                                   type="number"
                                   min={1}
-                                  value={item.splitPeopleCount}
+                                  value={item.splitPeopleCountInput}
                                   onChange={(e) => {
-                                    const people = Math.max(1, Number(e.target.value) || 1);
-                                    updateItem(item.key, {
-                                      splitPeopleCount: people,
-                                      amount: computeSplitShare(
+                                    const text = e.target.value;
+                                    const parsed = Number(text);
+                                    const patch: Partial<PreviewItem> = { splitPeopleCountInput: text };
+                                    if (Number.isFinite(parsed) && parsed >= 1) {
+                                      const people = Math.floor(parsed);
+                                      patch.splitPeopleCount = people;
+                                      patch.amount = computeSplitShare(
                                         item.splitOriginalAmount ?? item.amount,
                                         people
-                                      ),
-                                    });
+                                      );
+                                    }
+                                    updateItem(item.key, patch);
+                                  }}
+                                  onBlur={() => {
+                                    const parsed = Number(item.splitPeopleCountInput);
+                                    if (!Number.isFinite(parsed) || parsed < 1) {
+                                      updateItem(item.key, {
+                                        splitPeopleCountInput: String(item.splitPeopleCount),
+                                      });
+                                    }
                                   }}
                                 />
                                 <p className="muted">

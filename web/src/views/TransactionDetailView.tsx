@@ -40,8 +40,9 @@ export default function TransactionDetailView() {
   const [merchant, setMerchant] = useState<string | null>(null);
   const [amount, setAmount] = useState<string | null>(null);
   const [splitOriginalAmount, setSplitOriginalAmount] = useState<string | null>(null);
-  const [splitMode, setSplitMode] = useState<"calc" | "free">("free");
+  const [splitMode, setSplitMode] = useState<"calc" | "free">("calc");
   const [splitPeopleCount, setSplitPeopleCount] = useState(2);
+  const [splitPeopleCountInput, setSplitPeopleCountInput] = useState<string | null>(null);
   const [memo, setMemo] = useState<string | null>(null);
   const [appliedCount, setAppliedCount] = useState<number | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -86,6 +87,7 @@ export default function TransactionDetailView() {
   const currentSplitOriginalAmount =
     splitOriginalAmount ??
     (transaction.splitOriginalAmount != null ? String(transaction.splitOriginalAmount) : "");
+  const currentSplitPeopleCountInput = splitPeopleCountInput ?? String(splitPeopleCount);
   const currentMemo = memo ?? transaction.memo ?? "";
 
   async function saveField(field: Partial<Transaction>) {
@@ -252,6 +254,8 @@ export default function TransactionDetailView() {
       splitOriginalAmount: isSplitBill ? total : null,
       amount: isSplitBill && splitMode === "calc" ? computeSplitShare(total, splitPeopleCount) : transaction.amount,
     });
+    // 計算結果を画面に反映させるため、金額欄の手入力による上書きをクリアする
+    setAmount(null);
   }
 
   async function handleSplitModeChange(mode: "calc" | "free") {
@@ -259,14 +263,23 @@ export default function TransactionDetailView() {
     if (!transaction || mode !== "calc") return;
     const total = transaction.splitOriginalAmount ?? transaction.amount;
     await db.transactions.update(transaction.id, { amount: computeSplitShare(total, splitPeopleCount) });
+    setAmount(null);
   }
 
-  async function handleSplitPeopleCountChange(people: number) {
-    const safePeople = Math.max(1, people);
+  function handleSplitPeopleCountInputChange(text: string) {
+    setSplitPeopleCountInput(text);
+    const parsed = Number(text);
+    if (!transaction || !Number.isFinite(parsed) || parsed < 1) return;
+    const safePeople = Math.floor(parsed);
     setSplitPeopleCount(safePeople);
-    if (!transaction) return;
     const total = transaction.splitOriginalAmount ?? transaction.amount;
-    await db.transactions.update(transaction.id, { amount: computeSplitShare(total, safePeople) });
+    db.transactions.update(transaction.id, { amount: computeSplitShare(total, safePeople) });
+    setAmount(null);
+  }
+
+  function handleSplitPeopleCountBlur() {
+    // 空欄や無効な値のまま離脱した場合は、直前に確定した人数の表示に戻す
+    setSplitPeopleCountInput(null);
   }
 
   async function saveSplitOriginalAmount() {
@@ -277,6 +290,7 @@ export default function TransactionDetailView() {
       patch.amount = computeSplitShare(value, splitPeopleCount);
     }
     await db.transactions.update(transaction.id, patch);
+    if (patch.amount != null) setAmount(null);
   }
 
   async function handleBonusIncomeChange(isBonusIncome: boolean) {
@@ -525,8 +539,9 @@ export default function TransactionDetailView() {
                     id="splitPeopleCount"
                     type="number"
                     min={1}
-                    value={splitPeopleCount}
-                    onChange={(e) => handleSplitPeopleCountChange(Number(e.target.value) || 1)}
+                    value={currentSplitPeopleCountInput}
+                    onChange={(e) => handleSplitPeopleCountInputChange(e.target.value)}
+                    onBlur={handleSplitPeopleCountBlur}
                   />
                   <p className="muted">
                     自己負担額: {formatYen(transaction.amount)}(合計金額 ÷
