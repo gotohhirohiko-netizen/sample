@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "../lib/db";
@@ -47,6 +47,18 @@ export default function TransactionDetailView() {
   const [appliedCount, setAppliedCount] = useState<number | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [exclusionAppliedCount, setExclusionAppliedCount] = useState<number | null>(null);
+
+  // 画面を開いた時点で既に割り勘が設定済みの取引は、既存の自己負担額(amount)を
+  // 尊重して自由入力から始める(「人数で計算」を既定にすると金額欄がロックされ、
+  // 保存済みの金額が無言で人数割りの値に上書きされうる)。この画面を開いてから
+  // 初めて割り勘をONにする場合は、従来通り「人数で計算」を既定にして分かりやすい
+  // 変化を見せる。取引を切り替えた時だけ判定したいため、依存はidのみにする。
+  useEffect(() => {
+    if (transaction) {
+      setSplitMode(transaction.isSplitBill ? "free" : "calc");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [transaction?.id]);
 
   if (
     !transaction ||
