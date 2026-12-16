@@ -23,6 +23,7 @@ import { formatYen, isSameDay } from "../lib/dateUtils";
 import { downloadBackup, exportBackup } from "../lib/backup";
 import { matchesBonusIncomeSchedule, suggestBonusIncome } from "../lib/bonusIncomeHeuristic";
 import { RECURRING_OVERRIDE_TYPE_LABELS, resolveRecurringType } from "../lib/recurringResolver";
+import { computeSplitShare } from "../lib/splitBillCalculator";
 import type { FundingSource, RecurringOverrideType, Transaction } from "../types/models";
 
 interface LocationState {
@@ -43,6 +44,9 @@ interface PreviewItem {
   isBonusPayment: boolean;
   isSplitBill: boolean;
   splitOriginalAmount: number | null;
+  /** 割り勘の金額入力方法。"calc"は合計金額÷人数で自己負担額を自動計算、"free"は自己負担額を直接入力 */
+  splitMode: "calc" | "free";
+  splitPeopleCount: number; // splitMode="calc"の場合の人数(自分を含む)
   /** 定常費用の区分(店名単位の設定。未設定はnull=比例費用) */
   recurringType: RecurringOverrideType | null;
 }
@@ -242,6 +246,8 @@ export default function ExtractionPreviewView() {
             isBonusPayment: false,
             isSplitBill: false,
             splitOriginalAmount: null,
+            splitMode: "calc",
+            splitPeopleCount: 2,
             recurringType: resolvedRecurringType === "spontaneous" ? null : resolvedRecurringType,
           });
         });
@@ -536,11 +542,14 @@ export default function ExtractionPreviewView() {
                             checked={item.isSplitBill}
                             onChange={(e) => {
                               const checked = e.target.checked;
+                              const total = item.splitOriginalAmount ?? item.amount;
                               updateItem(item.key, {
                                 isSplitBill: checked,
-                                splitOriginalAmount: checked
-                                  ? (item.splitOriginalAmount ?? item.amount)
-                                  : null,
+                                splitOriginalAmount: checked ? total : null,
+                                amount:
+                                  checked && item.splitMode === "calc"
+                                    ? computeSplitShare(total, item.splitPeopleCount)
+                                    : item.amount,
                               });
                             }}
                           />
@@ -548,25 +557,87 @@ export default function ExtractionPreviewView() {
                         </label>
                         {item.isSplitBill && (
                           <div className="form-row">
-                            <label htmlFor={`split-original-${item.key}`}>合計金額(参考)</label>
+                            <label>金額の入力方法</label>
+                            <div className="button-row">
+                              <button
+                                type="button"
+                                className={item.splitMode === "calc" ? "btn-primary" : "btn-secondary"}
+                                onClick={() =>
+                                  updateItem(item.key, {
+                                    splitMode: "calc",
+                                    amount: computeSplitShare(
+                                      item.splitOriginalAmount ?? item.amount,
+                                      item.splitPeopleCount
+                                    ),
+                                  })
+                                }
+                              >
+                                人数で計算
+                              </button>
+                              <button
+                                type="button"
+                                className={item.splitMode === "free" ? "btn-primary" : "btn-secondary"}
+                                onClick={() => updateItem(item.key, { splitMode: "free" })}
+                              >
+                                自由入力
+                              </button>
+                            </div>
+
+                            <label htmlFor={`split-original-${item.key}`}>合計金額</label>
                             <input
                               id={`split-original-${item.key}`}
                               type="number"
                               value={item.splitOriginalAmount ?? item.amount}
-                              onChange={(e) =>
-                                updateItem(item.key, { splitOriginalAmount: Number(e.target.value) })
-                              }
+                              onChange={(e) => {
+                                const total = Number(e.target.value);
+                                updateItem(item.key, {
+                                  splitOriginalAmount: total,
+                                  amount:
+                                    item.splitMode === "calc"
+                                      ? computeSplitShare(total, item.splitPeopleCount)
+                                      : item.amount,
+                                });
+                              }}
                             />
-                            <label htmlFor={`split-share-${item.key}`}>自己負担額(家計に計上する金額)</label>
-                            <input
-                              id={`split-share-${item.key}`}
-                              type="number"
-                              value={item.amount}
-                              onChange={(e) => updateItem(item.key, { amount: Number(e.target.value) })}
-                            />
-                            <p className="muted">
-                              複数人で分担した支払いの場合、割り勘前の合計金額を参考情報として記録できます。「自己負担額」には実際に家計簿に計上する金額を入力してください。
-                            </p>
+
+                            {item.splitMode === "calc" ? (
+                              <>
+                                <label htmlFor={`split-people-${item.key}`}>人数(自分を含む)</label>
+                                <input
+                                  id={`split-people-${item.key}`}
+                                  type="number"
+                                  min={1}
+                                  value={item.splitPeopleCount}
+                                  onChange={(e) => {
+                                    const people = Math.max(1, Number(e.target.value) || 1);
+                                    updateItem(item.key, {
+                                      splitPeopleCount: people,
+                                      amount: computeSplitShare(
+                                        item.splitOriginalAmount ?? item.amount,
+                                        people
+                                      ),
+                                    });
+                                  }}
+                                />
+                                <p className="muted">
+                                  自己負担額: {formatYen(item.amount)}(合計金額 ÷ 人数、1円未満四捨五入。家計簿にはこの金額が登録されます)
+                                </p>
+                              </>
+                            ) : (
+                              <>
+                                <label htmlFor={`split-share-${item.key}`}>
+                                  自己負担額(家計に計上する金額)
+                                </label>
+                                <input
+                                  id={`split-share-${item.key}`}
+                                  type="number"
+                                  value={item.amount}
+                                  onChange={(e) =>
+                                    updateItem(item.key, { amount: Number(e.target.value) })
+                                  }
+                                />
+                              </>
+                            )}
                           </div>
                         )}
                         <div className="form-row">
