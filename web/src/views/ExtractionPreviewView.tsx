@@ -41,6 +41,8 @@ interface PreviewItem {
   excludedFromBudget: boolean;
   isBonusIncome: boolean;
   isBonusPayment: boolean;
+  isSplitBill: boolean;
+  splitOriginalAmount: number | null;
   /** 定常費用の区分(店名単位の設定。未設定はnull=比例費用) */
   recurringType: RecurringOverrideType | null;
 }
@@ -238,6 +240,8 @@ export default function ExtractionPreviewView() {
             excludedFromBudget,
             isBonusIncome,
             isBonusPayment: false,
+            isSplitBill: false,
+            splitOriginalAmount: null,
             recurringType: resolvedRecurringType === "spontaneous" ? null : resolvedRecurringType,
           });
         });
@@ -311,6 +315,8 @@ export default function ExtractionPreviewView() {
         excludedFromBudget: item.excludedFromBudget,
         isBonusPayment: item.isBonusPayment,
         isBonusIncome: item.isBonusIncome,
+        isSplitBill: item.isSplitBill,
+        splitOriginalAmount: item.splitOriginalAmount,
       };
       await db.transactions.add(transaction);
 
@@ -524,6 +530,45 @@ export default function ExtractionPreviewView() {
                           />
                           ボーナス払い
                         </label>
+                        <label className="filter-row">
+                          <input
+                            type="checkbox"
+                            checked={item.isSplitBill}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              updateItem(item.key, {
+                                isSplitBill: checked,
+                                splitOriginalAmount: checked
+                                  ? (item.splitOriginalAmount ?? item.amount)
+                                  : null,
+                              });
+                            }}
+                          />
+                          割り勘
+                        </label>
+                        {item.isSplitBill && (
+                          <div className="form-row">
+                            <label htmlFor={`split-original-${item.key}`}>合計金額(参考)</label>
+                            <input
+                              id={`split-original-${item.key}`}
+                              type="number"
+                              value={item.splitOriginalAmount ?? item.amount}
+                              onChange={(e) =>
+                                updateItem(item.key, { splitOriginalAmount: Number(e.target.value) })
+                              }
+                            />
+                            <label htmlFor={`split-share-${item.key}`}>自己負担額(家計に計上する金額)</label>
+                            <input
+                              id={`split-share-${item.key}`}
+                              type="number"
+                              value={item.amount}
+                              onChange={(e) => updateItem(item.key, { amount: Number(e.target.value) })}
+                            />
+                            <p className="muted">
+                              複数人で分担した支払いの場合、割り勘前の合計金額を参考情報として記録できます。「自己負担額」には実際に家計簿に計上する金額を入力してください。
+                            </p>
+                          </div>
+                        )}
                         <div className="form-row">
                           <label>カテゴリ</label>
                           <select

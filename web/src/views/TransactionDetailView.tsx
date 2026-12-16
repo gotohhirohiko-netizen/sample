@@ -37,6 +37,7 @@ export default function TransactionDetailView() {
 
   const [merchant, setMerchant] = useState<string | null>(null);
   const [amount, setAmount] = useState<string | null>(null);
+  const [splitOriginalAmount, setSplitOriginalAmount] = useState<string | null>(null);
   const [memo, setMemo] = useState<string | null>(null);
   const [appliedCount, setAppliedCount] = useState<number | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -78,6 +79,9 @@ export default function TransactionDetailView() {
 
   const currentMerchant = merchant ?? transaction.merchant;
   const currentAmount = amount ?? String(transaction.amount);
+  const currentSplitOriginalAmount =
+    splitOriginalAmount ??
+    (transaction.splitOriginalAmount != null ? String(transaction.splitOriginalAmount) : "");
   const currentMemo = memo ?? transaction.memo ?? "";
 
   async function saveField(field: Partial<Transaction>) {
@@ -234,6 +238,20 @@ export default function TransactionDetailView() {
   async function handleBonusPaymentChange(isBonusPayment: boolean) {
     if (!transaction) return;
     await db.transactions.update(transaction.id, { isBonusPayment });
+  }
+
+  async function handleSplitBillChange(isSplitBill: boolean) {
+    if (!transaction) return;
+    await db.transactions.update(transaction.id, {
+      isSplitBill,
+      splitOriginalAmount: isSplitBill ? (transaction.splitOriginalAmount ?? transaction.amount) : null,
+    });
+  }
+
+  async function saveSplitOriginalAmount() {
+    if (!transaction) return;
+    const value = currentSplitOriginalAmount === "" ? null : Number(currentSplitOriginalAmount);
+    await db.transactions.update(transaction.id, { splitOriginalAmount: value });
   }
 
   async function handleBonusIncomeChange(isBonusIncome: boolean) {
@@ -429,6 +447,34 @@ export default function TransactionDetailView() {
             />
             ボーナス払い
           </label>
+        </div>
+      )}
+
+      {isExpense && (
+        <div className="form-row">
+          <label className="filter-row">
+            <input
+              type="checkbox"
+              checked={!!transaction.isSplitBill}
+              onChange={(e) => handleSplitBillChange(e.target.checked)}
+            />
+            割り勘
+          </label>
+          {transaction.isSplitBill && (
+            <>
+              <label htmlFor="splitOriginalAmount">合計金額(参考)</label>
+              <input
+                id="splitOriginalAmount"
+                type="number"
+                value={currentSplitOriginalAmount}
+                onChange={(e) => setSplitOriginalAmount(e.target.value)}
+                onBlur={saveSplitOriginalAmount}
+              />
+              <p className="muted">
+                複数人で分担した支払いの場合、割り勘前の合計金額を参考情報として記録できます。上の「金額」欄には実際に家計簿に計上する自己負担分を入力してください。
+              </p>
+            </>
+          )}
         </div>
       )}
 

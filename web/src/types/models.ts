@@ -107,6 +107,8 @@ export interface Transaction {
   excludedFromBudget: boolean; // trueの場合、予算実績・月次サマリーの集計に含めない
   isBonusPayment: boolean; // ボーナス払い(クレジットカード)の案件かどうか
   isBonusIncome: boolean; // ボーナス収入(賞与等)かどうか。trueの場合、月次サマリーの収入集計から除外する
+  isSplitBill: boolean; // 割り勘(複数人で費用を分担した支払い)かどうか
+  splitOriginalAmount: number | null; // 割り勘前の合計金額(参考情報。家計の集計にはamount=自己負担分を使用する)
 }
 
 /**
