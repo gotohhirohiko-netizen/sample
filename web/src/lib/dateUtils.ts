@@ -13,6 +13,16 @@ export function daysInMonth(date: Date): number {
   return new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
 }
 
+/**
+ * その月のうち、基準日(today、省略時は現在日時)の時点で何日経過しているか(1〜月の日数)。
+ * 対象が今月なら経過日数、過去の月なら全日数(1ヶ月分経過済み)、未来の月なら0とする。
+ * ペース(日割り)での予算超過判定に使う。
+ */
+export function elapsedDaysInMonth(month: Date, today: Date = new Date()): number {
+  if (isSameMonth(month, today)) return today.getDate();
+  return month.getTime() < startOfMonth(today).getTime() ? daysInMonth(month) : 0;
+}
+
 /** 2つの日付が同じ日かどうか(年月日が一致) */
 export function isSameDay(a: Date, b: Date): boolean {
   return (

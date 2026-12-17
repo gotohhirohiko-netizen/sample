@@ -8,7 +8,15 @@ import type {
   Transaction,
 } from "../types/models";
 import { actualAmount, budgetAmount } from "./budgetCalculator";
-import { formatMonthDay, formatRemaining, formatYearMonth, formatYen, isSameMonth } from "./dateUtils";
+import {
+  daysInMonth,
+  elapsedDaysInMonth,
+  formatMonthDay,
+  formatRemaining,
+  formatYearMonth,
+  formatYen,
+  isSameMonth,
+} from "./dateUtils";
 import type { MonthEndProjection } from "./projectionCalculator";
 import { resolveRecurringType } from "./recurringResolver";
 
@@ -105,7 +113,19 @@ export function buildBudgetShareText(
     }
   }
 
-  const overCategories = categoryLines.filter((c) => c.budget !== undefined && c.actual > c.budget);
+  // 月が終わるまで待たなくても、現時点の消費ペースがこのまま続くと予算を
+  // 超えそうなカテゴリは早めに気づけるよう、「既に実績が予算を超えている」
+  // だけでなく「経過日数に応じて按分した予算(ペース)を実績が超えている」場合も
+  // 対象にする。月初の大きな買い物1件だけでペース超過になることもあるが、
+  // それ自体が「今月気にすべき支出」である、という考え方。
+  const totalDays = daysInMonth(month);
+  const elapsedDays = elapsedDaysInMonth(month);
+  const overCategories = categoryLines.filter((c) => {
+    if (c.budget === undefined) return false;
+    if (c.actual > c.budget) return true;
+    const paceBudget = (c.budget * elapsedDays) / totalDays;
+    return c.actual > paceBudget;
+  });
   if (overCategories.length > 0) {
     const overageLines: string[] = [];
     for (const c of overCategories) {
@@ -128,7 +148,7 @@ export function buildBudgetShareText(
     if (overageLines.length > 0) {
       lines.push(
         "",
-        `■ 超過の主な要因(毎月定常・${formatYen(OVERAGE_AMOUNT_THRESHOLD)}未満の決済を除く上位)`,
+        `■ 超過(ペースを含む)の主な要因(毎月定常・${formatYen(OVERAGE_AMOUNT_THRESHOLD)}未満の決済を除く上位)`,
         ...overageLines
       );
     }
