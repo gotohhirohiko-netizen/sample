@@ -568,9 +568,19 @@ export default function TransactionDetailView() {
                   </p>
                 </>
               ) : (
-                <p className="muted">
-                  複数人で分担した支払いの場合、割り勘前の合計金額を参考情報として記録できます。上の「金額」欄には実際に家計簿に計上する自己負担分を入力してください。
-                </p>
+                <>
+                  <label htmlFor="splitShareAmount">自己負担額(家計に計上する金額)</label>
+                  <input
+                    id="splitShareAmount"
+                    type="number"
+                    value={currentAmount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    onBlur={() => saveField({ amount: Number(currentAmount) })}
+                  />
+                  <p className="muted">
+                    複数人で分担した支払いの場合、割り勘前の合計金額を参考情報として記録できます。自己負担額には実際に家計簿に計上する金額を入力してください(上の「金額」欄と同じ値です)。
+                  </p>
+                </>
               )}
             </>
           )}
