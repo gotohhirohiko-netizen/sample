@@ -78,7 +78,12 @@ export default function HomeView() {
     ? (() => {
         const { start, end } = bonusPeriodRange(currentBonusPeriod, month.getFullYear());
         const actual = bonusActualAmount(start, end, transactions);
-        const income = bonusIncomeActualAmount(start, end, transactions);
+        const income = bonusIncomeActualAmount(
+          currentBonusPeriod,
+          month.getFullYear(),
+          bonusPeriods,
+          transactions
+        );
         const allocated = bonusCategoryPlanTotal(currentBonusPeriod.id, month.getFullYear(), bonusCategoryPlans);
         return {
           period: currentBonusPeriod,

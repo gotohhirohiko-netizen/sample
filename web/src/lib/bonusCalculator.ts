@@ -21,20 +21,49 @@ export function findBonusPeriodForMonth(
   return periods.find((p) => p.startMonth <= monthNumber && monthNumber <= p.endMonth);
 }
 
-/** 指定した期間内のボーナス収入の実績額を集計する */
+/**
+ * 指定した日付に最も近い開始日を持つボーナス期間(とその年)を求める。
+ * 賞与は各期間の開始直前・直後に振り込まれることが多いため、「日付が期間の
+ * 範囲に入っているか」ではなく「どの期間の開始に一番近いか」で対応する期間を
+ * 決める(例: 12月に受け取った賞与は、7-12月期間の終わり際の収入ではなく、
+ * 翌年の1-6月期間の開始直前の収入として扱う。これにより7-12月期間の対収入が
+ * 7月分と12月分の二重計上になるのを防ぐ)
+ */
+export function nearestBonusPeriodOccurrence(
+  date: Date,
+  periods: BonusPeriod[]
+): { period: BonusPeriod; year: number } | undefined {
+  let best: { period: BonusPeriod; year: number; diff: number } | undefined;
+  for (const period of periods) {
+    for (const yearOffset of [-1, 0, 1]) {
+      const year = date.getFullYear() + yearOffset;
+      const candidateStart = new Date(year, period.startMonth - 1, 1);
+      const diff = Math.abs(candidateStart.getTime() - date.getTime());
+      if (!best || diff < best.diff) {
+        best = { period, year, diff };
+      }
+    }
+  }
+  return best ? { period: best.period, year: best.year } : undefined;
+}
+
+/**
+ * 指定したボーナス期間・年に対応するボーナス収入の実績額を集計する。
+ * 対応する期間は、取引日に最も開始日が近い期間(nearestBonusPeriodOccurrence)
+ * で判定するため、期間の範囲(start/end)ではなく期間一覧全体を受け取る。
+ */
 export function bonusIncomeActualAmount(
-  start: Date,
-  end: Date,
+  targetPeriod: BonusPeriod,
+  targetYear: number,
+  periods: BonusPeriod[],
   transactions: Transaction[]
 ): number {
   return transactions
-    .filter(
-      (t) =>
-        t.type === "income" &&
-        t.isBonusIncome &&
-        new Date(t.date) >= start &&
-        new Date(t.date) < end
-    )
+    .filter((t) => t.type === "income" && t.isBonusIncome)
+    .filter((t) => {
+      const occurrence = nearestBonusPeriodOccurrence(new Date(t.date), periods);
+      return occurrence?.period.id === targetPeriod.id && occurrence.year === targetYear;
+    })
     .reduce((sum, t) => sum + t.amount, 0);
 }
 
