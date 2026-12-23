@@ -221,9 +221,15 @@ export default function ExtractionPreviewView() {
           const isDuplicate = existingTransactions.some(
             (t) =>
               t.sourceInstitutionID === state.sourceId &&
-              isSameDay(new Date(t.date), new Date(date)) &&
+              // 計上月調整のために取引詳細画面で「日付」を変更している場合があるため、
+              // 重複判定は変更され得るdateではなく、取り込み時点の元の日付
+              // (importedDate、過去データ等でnullの場合はdateにフォールバック)で行う
+              isSameDay(new Date(t.importedDate ?? t.date), new Date(date)) &&
               isLikelySameMerchant(t.merchant, item.merchant) &&
-              t.amount === item.amount
+              // 割り勘登録済みの取引はamountが自己負担分に書き換わっているため、
+              // 取り込み時の金額と比較する際はsplitOriginalAmount(割り勘前の
+              // 合計金額)があればそちらを使う。無ければ通常通りamountで比較する
+              (t.splitOriginalAmount ?? t.amount) === item.amount
           );
           const excludedFromBudget =
             !isMerchantExclusionAmbiguous(item.merchant, exclusionAmbiguousFlags) &&
@@ -323,6 +329,7 @@ export default function ExtractionPreviewView() {
         sourceInstitutionID: state.sourceId,
         memo: null,
         importedAt: now,
+        importedDate: item.date,
         excludedFromBudget: item.excludedFromBudget,
         isBonusPayment: item.isBonusPayment,
         isBonusIncome: item.isBonusIncome,

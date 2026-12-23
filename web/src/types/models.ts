@@ -104,6 +104,11 @@ export interface Transaction {
   sourceInstitutionID: string; // どの取り込み元から来たか
   memo: string | null;
   importedAt: string; // ISO日時文字列(重複検知の補助情報)
+  /** 取り込み時に明細から読み取った元々の日付(ISO日付文字列)。
+   * 計上月調整のため取引詳細画面で「日付」を後から変更しても、この値は
+   * 書き換えない。同じ明細を誤って再度取り込んだ際の重複検知は、変更され得る
+   * dateではなく、こちらの元の日付で判定する(過去データにはnullが入り得る) */
+  importedDate: string | null;
   excludedFromBudget: boolean; // trueの場合、予算実績・月次サマリーの集計に含めない
   isBonusPayment: boolean; // ボーナス払い(クレジットカード)の案件かどうか
   isBonusIncome: boolean; // ボーナス収入(賞与等)かどうか。trueの場合、月次サマリーの収入集計から除外する
