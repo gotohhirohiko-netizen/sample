@@ -7,7 +7,9 @@ import {
   bankDebitProjection,
   effectiveLastImportDate,
   monthEndExpenseProjection,
+  type AmountBreakdown,
   type AmountBreakdownItem,
+  type DebitCategoryBreakdown,
 } from "../lib/projectionCalculator";
 import {
   bonusActualAmount,
@@ -334,59 +336,62 @@ export default function HomeView() {
           ) : (
             <>
               <p className="muted">
-                電気代等の毎月定常費用とクレジットカードの利用額を、引き落とし口座ごとに「一般」「ボーナス」に分けて見積もったものです。すでに実績がある場合はその実績を、無い場合は過去の実績から見積もった金額を表示します
+                電気代等の毎月定常費用とクレジットカードの利用額を、引き落とし口座ごとに「クレジットカード分」「銀行引き落とし分」、さらにそれぞれ「一般」「ボーナス」に分けて見積もったものです。
+                <span className="projection-posted">黒字</span>はすでに実績がある金額、
+                <span className="projection-pending">オレンジ字</span>
+                は過去の実績から見積もった金額です。金額をタップすると内訳を確認できます
               </p>
-              {debitProjection.accounts.map((bucket) => {
-                const generalDetailKey = `${bucket.fundingSourceID}:general`;
-                const bonusDetailKey = `${bucket.fundingSourceID}:bonus`;
-                return (
-                  <div key={bucket.fundingSourceID} style={{ marginTop: 12 }}>
-                    <strong>{bucket.fundingSourceName}</strong>
-                    <div className="list" style={{ marginTop: 4 }}>
-                      <div className="list-row" style={{ justifyContent: "space-between" }}>
-                        <span>
-                          一般
-                          {bucket.general.confirmed > 0 && (
-                            <span className="muted"> (うち確定 {formatYen(bucket.general.confirmed)})</span>
-                          )}
-                        </span>
-                        <button
-                          type="button"
-                          className="amount amount-button"
-                          onClick={() =>
-                            setExpandedDebitDetail((current) =>
-                              current === generalDetailKey ? null : generalDetailKey
-                            )
-                          }
-                        >
-                          {formatYen(bucket.general.confirmed + bucket.general.estimated)}
-                        </button>
+              {debitProjection.accounts.map((bucket) => (
+                <div key={bucket.fundingSourceID} style={{ marginTop: 12 }}>
+                  <strong>{bucket.fundingSourceName}</strong>
+                  {!isCategoryEmpty(bucket.creditCard) && (
+                    <>
+                      <div className="muted" style={{ marginTop: 6 }}>
+                        クレジットカード分
                       </div>
-                      {expandedDebitDetail === generalDetailKey && (
-                        <DebitDetailList items={bucket.general.items} />
-                      )}
-                      <div className="list-row" style={{ justifyContent: "space-between" }}>
-                        <span>
-                          ボーナス
-                          {bucket.bonus.confirmed > 0 && (
-                            <span className="muted"> (うち確定 {formatYen(bucket.bonus.confirmed)})</span>
-                          )}
-                        </span>
-                        <button
-                          type="button"
-                          className="amount amount-button"
-                          onClick={() =>
-                            setExpandedDebitDetail((current) => (current === bonusDetailKey ? null : bonusDetailKey))
-                          }
-                        >
-                          {formatYen(bucket.bonus.confirmed + bucket.bonus.estimated)}
-                        </button>
+                      <div className="list" style={{ marginTop: 2 }}>
+                        <DebitCategoryRow
+                          label="一般"
+                          breakdown={bucket.creditCard.general}
+                          detailKey={`${bucket.fundingSourceID}:creditCard:general`}
+                          expandedDetail={expandedDebitDetail}
+                          onToggle={setExpandedDebitDetail}
+                        />
+                        <DebitCategoryRow
+                          label="ボーナス"
+                          breakdown={bucket.creditCard.bonus}
+                          detailKey={`${bucket.fundingSourceID}:creditCard:bonus`}
+                          expandedDetail={expandedDebitDetail}
+                          onToggle={setExpandedDebitDetail}
+                        />
                       </div>
-                      {expandedDebitDetail === bonusDetailKey && <DebitDetailList items={bucket.bonus.items} />}
-                    </div>
-                  </div>
-                );
-              })}
+                    </>
+                  )}
+                  {!isCategoryEmpty(bucket.bankDirect) && (
+                    <>
+                      <div className="muted" style={{ marginTop: 6 }}>
+                        銀行引き落とし分
+                      </div>
+                      <div className="list" style={{ marginTop: 2 }}>
+                        <DebitCategoryRow
+                          label="一般"
+                          breakdown={bucket.bankDirect.general}
+                          detailKey={`${bucket.fundingSourceID}:bankDirect:general`}
+                          expandedDetail={expandedDebitDetail}
+                          onToggle={setExpandedDebitDetail}
+                        />
+                        <DebitCategoryRow
+                          label="ボーナス"
+                          breakdown={bucket.bankDirect.bonus}
+                          detailKey={`${bucket.fundingSourceID}:bankDirect:bonus`}
+                          expandedDetail={expandedDebitDetail}
+                          onToggle={setExpandedDebitDetail}
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
             </>
           )}
           {debitProjection.unlinkedCreditCards.length > 0 && (
@@ -401,6 +406,64 @@ export default function HomeView() {
   );
 }
 
+function isCategoryEmpty(category: DebitCategoryBreakdown): boolean {
+  return (
+    category.general.confirmed === 0 &&
+    category.general.estimated === 0 &&
+    category.bonus.confirmed === 0 &&
+    category.bonus.estimated === 0
+  );
+}
+
+function DebitAmountDisplay({ confirmed, estimated }: { confirmed: number; estimated: number }) {
+  if (confirmed > 0 && estimated > 0) {
+    return (
+      <>
+        <span className="projection-posted">{formatYen(confirmed)}</span>
+        {" + "}
+        <span className="projection-pending">{formatYen(estimated)}</span>
+      </>
+    );
+  }
+  if (confirmed > 0) {
+    return <span className="projection-posted">{formatYen(confirmed)}</span>;
+  }
+  if (estimated > 0) {
+    return <span className="projection-pending">{formatYen(estimated)}</span>;
+  }
+  return <span className="muted">{formatYen(0)}</span>;
+}
+
+function DebitCategoryRow({
+  label,
+  breakdown,
+  detailKey,
+  expandedDetail,
+  onToggle,
+}: {
+  label: string;
+  breakdown: AmountBreakdown;
+  detailKey: string;
+  expandedDetail: string | null;
+  onToggle: (key: string | ((current: string | null) => string | null)) => void;
+}) {
+  return (
+    <>
+      <div className="list-row" style={{ justifyContent: "space-between" }}>
+        <span>{label}</span>
+        <button
+          type="button"
+          className="amount amount-button"
+          onClick={() => onToggle((current) => (current === detailKey ? null : detailKey))}
+        >
+          <DebitAmountDisplay confirmed={breakdown.confirmed} estimated={breakdown.estimated} />
+        </button>
+      </div>
+      {expandedDetail === detailKey && <DebitDetailList items={breakdown.items} />}
+    </>
+  );
+}
+
 function DebitDetailList({ items }: { items: AmountBreakdownItem[] }) {
   if (items.length === 0) {
     return <p className="muted" style={{ marginTop: 2, marginBottom: 4 }}>内訳はありません</p>;
@@ -409,12 +472,14 @@ function DebitDetailList({ items }: { items: AmountBreakdownItem[] }) {
   return (
     <div className="list" style={{ marginTop: 2, marginBottom: 4, marginLeft: 12 }}>
       {sorted.map((item, i) => (
-        <div key={i} className="list-row muted" style={{ justifyContent: "space-between", fontSize: "0.9em" }}>
-          <span>
+        <div key={i} className="list-row" style={{ justifyContent: "space-between", fontSize: "0.9em" }}>
+          <span className={item.status === "confirmed" ? "projection-posted" : "projection-pending"}>
             {item.merchant}
             {item.status === "estimated" && <span> (見込み)</span>}
           </span>
-          <span>{formatYen(item.amount)}</span>
+          <span className={item.status === "confirmed" ? "projection-posted" : "projection-pending"}>
+            {formatYen(item.amount)}
+          </span>
         </div>
       ))}
     </div>

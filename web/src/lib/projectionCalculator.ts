@@ -311,13 +311,19 @@ export interface AmountBreakdown {
   items: AmountBreakdownItem[];
 }
 
-/** 銀行口座(取り込み元)ごとの、引き落とし予想。一般(定常費用の銀行引き落とし+カード通常分)と
- * ボーナス(カードのボーナス払い指定分)を分けて金額のみ保持する */
+/** 一般(ボーナス払いでない)/ボーナス(ボーナス払い指定)の内訳 */
+export interface DebitCategoryBreakdown {
+  general: AmountBreakdown;
+  bonus: AmountBreakdown;
+}
+
+/** 銀行口座(取り込み元)ごとの、引き落とし予想。クレジットカード経由/銀行口座直接引き落としで
+ * 分け、それぞれさらに一般/ボーナスに分けて金額を保持する */
 export interface BankAccountDebitProjection {
   fundingSourceID: string;
   fundingSourceName: string;
-  general: AmountBreakdown;
-  bonus: AmountBreakdown;
+  creditCard: DebitCategoryBreakdown;
+  bankDirect: DebitCategoryBreakdown;
 }
 
 /** 毎月定常費用について、金額を推定する際にさかのぼる最大月数 */
@@ -346,31 +352,35 @@ export interface DebitProjectionResult {
  * isBonusPaymentフラグで判定し、銀行口座直接引き落とし・クレジットカード
  * のどちらにも共通して適用する。
  *
+ * 銀行口座直接引き落とし(bankDirect)/クレジットカード経由(creditCard)で
+ * まず分け、それぞれの内訳として一般/ボーナスに分ける。
+ *
  * ・毎月定常費用(取引詳細画面で店名ごとに「毎月定常」と設定、ボーナス払い
  *   でないもの)は、month自体にすでに実績があればその金額をconfirmed
  *   として採用する。実績が無ければ、monthの前月から最大
  *   MONTHLY_LOOKBACK_MONTHSヶ月さかのぼって直近の実績をestimatedとして
- *   採用し、generalに合算する
+ *   採用し、bankDirect.generalに合算する
  * ・該当月定常費用(SpecificMonthPlan)も同様に、month自体の実績があれば
- *   confirmed、無ければ計画金額をestimatedとして採用し、generalに合算する
+ *   confirmed、無ければ計画金額をestimatedとして採用し、bankDirect.general
+ *   に合算する
  * ・銀行口座直接引き落としのボーナス払い指定分(店名ごとに「毎月定常」と
  *   設定されているもの)は、店名ごとに個別に判定する(他の店名の実績の
  *   有無に影響されないようにするため)。month自体に実績があればconfirmed、
  *   無ければボーナス払いは半年に1回程度の周期になりがちなことを踏まえ、
  *   monthの前月から最大BONUS_LOOKBACK_MONTHSヶ月さかのぼった直近の実績を
- *   estimatedとして採用し、bonusに合算する。「毎月定常」でない単発の
- *   ボーナス払い銀行引き落としは、month自体に実績がある場合のみconfirmed
- *   として反映し、見込みには含めない
+ *   estimatedとして採用し、bankDirect.bonusに合算する。「毎月定常」でない
+ *   単発のボーナス払い銀行引き落としは、month自体に実績がある場合のみ
+ *   confirmedとして反映し、見込みには含めない
  * ・銀行口座直接引き落とし(一般・ボーナスとも)は、その店名の直近の取引の
  *   取り込み元がbankAccount種別の場合のみ対象とする
  * ・クレジットカードの通常利用分(一般)は、カードの利用から引き落としまで
  *   1ヶ月かかるため、前月の確定済み利用額をconfirmedとしてそのまま採用し、
  *   カードごとに設定した引き落とし口座(FundingSource.linkedBankAccountID)の
- *   generalに合算する
+ *   creditCard.generalに合算する
  * ・クレジットカードのボーナス払い指定分も、店名ごとに個別に判定し、
  *   銀行口座直接引き落としのボーナス払いと同様のロジック(月自体の実績を
  *   優先、無ければ毎月定常のみ最大BONUS_LOOKBACK_MONTHSヶ月さかのぼる)で
- *   bonusに合算する
+ *   creditCard.bonusに合算する
  * ・引き落とし口座が未設定のカードは集計できないため、unlinkedCreditCards
  *   で未設定であることを呼び出し元に伝える
  */
@@ -438,8 +448,14 @@ export function bankDebitProjection(
       bucket = {
         fundingSourceID: source.id,
         fundingSourceName: source.displayName,
-        general: { confirmed: 0, estimated: 0, items: [] },
-        bonus: { confirmed: 0, estimated: 0, items: [] },
+        creditCard: {
+          general: { confirmed: 0, estimated: 0, items: [] },
+          bonus: { confirmed: 0, estimated: 0, items: [] },
+        },
+        bankDirect: {
+          general: { confirmed: 0, estimated: 0, items: [] },
+          bonus: { confirmed: 0, estimated: 0, items: [] },
+        },
       };
       buckets.set(source.id, bucket);
     }
@@ -462,8 +478,8 @@ export function bankDebitProjection(
     );
     if (monthActual.length > 0) {
       const bucket = getBucket(source);
-      bucket.general.confirmed += monthActual.reduce((sum, t) => sum + t.amount, 0);
-      addItems(bucket.general, monthActual, "confirmed");
+      bucket.bankDirect.general.confirmed += monthActual.reduce((sum, t) => sum + t.amount, 0);
+      addItems(bucket.bankDirect.general, monthActual, "confirmed");
       continue;
     }
 
@@ -480,8 +496,8 @@ export function bankDebitProjection(
     }
     if (matched.length === 0) continue;
     const bucket = getBucket(source);
-    bucket.general.estimated += matched.reduce((sum, t) => sum + t.amount, 0);
-    addItems(bucket.general, matched, "estimated");
+    bucket.bankDirect.general.estimated += matched.reduce((sum, t) => sum + t.amount, 0);
+    addItems(bucket.bankDirect.general, matched, "estimated");
   }
 
   // ボーナス払い指定の銀行口座直接引き落とし(クレジットカード経由ではないもの)。
@@ -516,8 +532,8 @@ export function bankDebitProjection(
     );
     if (monthActual.length > 0) {
       const bucket = getBucket(source);
-      bucket.bonus.confirmed += monthActual.reduce((sum, t) => sum + t.amount, 0);
-      addItems(bucket.bonus, monthActual, "confirmed");
+      bucket.bankDirect.bonus.confirmed += monthActual.reduce((sum, t) => sum + t.amount, 0);
+      addItems(bucket.bankDirect.bonus, monthActual, "confirmed");
       continue;
     }
 
@@ -534,8 +550,8 @@ export function bankDebitProjection(
     }
     if (matched.length === 0) continue;
     const bucket = getBucket(source);
-    bucket.bonus.estimated += matched.reduce((sum, t) => sum + t.amount, 0);
-    addItems(bucket.bonus, matched, "estimated");
+    bucket.bankDirect.bonus.estimated += matched.reduce((sum, t) => sum + t.amount, 0);
+    addItems(bucket.bankDirect.bonus, matched, "estimated");
   }
 
   // 毎月定常でない単発のボーナス払い銀行引き落としは、対象月自体の実績のみ反映する(見込みには含めない)
@@ -544,8 +560,8 @@ export function bankDebitProjection(
     const source = fundingSources.find((f) => f.id === t.sourceInstitutionID);
     if (source?.kind !== "bankAccount") continue;
     const bucket = getBucket(source);
-    bucket.bonus.confirmed += t.amount;
-    addItems(bucket.bonus, [t], "confirmed");
+    bucket.bankDirect.bonus.confirmed += t.amount;
+    addItems(bucket.bankDirect.bonus, [t], "confirmed");
   }
 
   const specificPlansThisMonth = specificMonthPlans.filter((p) => p.month === monthParam);
@@ -559,11 +575,11 @@ export function bankDebitProjection(
     );
     const bucket = getBucket(source);
     if (monthActual.length > 0) {
-      bucket.general.confirmed += monthActual.reduce((sum, t) => sum + t.amount, 0);
-      addItems(bucket.general, monthActual, "confirmed");
+      bucket.bankDirect.general.confirmed += monthActual.reduce((sum, t) => sum + t.amount, 0);
+      addItems(bucket.bankDirect.general, monthActual, "confirmed");
     } else {
-      bucket.general.estimated += plan.amount;
-      bucket.general.items.push({
+      bucket.bankDirect.general.estimated += plan.amount;
+      bucket.bankDirect.general.items.push({
         merchant: displayNameForKey(resolvedKey),
         amount: plan.amount,
         status: "estimated",
@@ -639,17 +655,21 @@ export function bankDebitProjection(
     }
 
     const bucket = getBucket(bankAccount);
-    bucket.general.confirmed += regularConfirmed;
-    addItems(bucket.general, regularTx, "confirmed");
-    bucket.bonus.confirmed += bonusConfirmed;
-    addItems(bucket.bonus, bonusConfirmedTx, "confirmed");
-    bucket.bonus.estimated += bonusEstimated;
-    addItems(bucket.bonus, bonusEstimatedTx, "estimated");
+    bucket.creditCard.general.confirmed += regularConfirmed;
+    addItems(bucket.creditCard.general, regularTx, "confirmed");
+    bucket.creditCard.bonus.confirmed += bonusConfirmed;
+    addItems(bucket.creditCard.bonus, bonusConfirmedTx, "confirmed");
+    bucket.creditCard.bonus.estimated += bonusEstimated;
+    addItems(bucket.creditCard.bonus, bonusEstimatedTx, "estimated");
+  }
+
+  function categoryTotal(category: DebitCategoryBreakdown): number {
+    return category.general.confirmed + category.general.estimated + category.bonus.confirmed + category.bonus.estimated;
   }
 
   const accounts = Array.from(buckets.values()).sort((a, b) => {
-    const totalA = a.general.confirmed + a.general.estimated + a.bonus.confirmed + a.bonus.estimated;
-    const totalB = b.general.confirmed + b.general.estimated + b.bonus.confirmed + b.bonus.estimated;
+    const totalA = categoryTotal(a.creditCard) + categoryTotal(a.bankDirect);
+    const totalB = categoryTotal(b.creditCard) + categoryTotal(b.bankDirect);
     return totalB - totalA;
   });
 
