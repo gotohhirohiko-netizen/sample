@@ -36,6 +36,7 @@ export default function HomeView() {
   const [importConfirmedAt, setImportConfirmedAt] = useState<Date | null>(null);
   const [shareMessage, setShareMessage] = useState<string | null>(null);
   const [expandedDebitDetail, setExpandedDebitDetail] = useState<string | null>(null);
+  const [excludedListExpanded, setExcludedListExpanded] = useState(false);
 
   useEffect(() => {
     loadLastBackupAt().then(setLastBackupAt);
@@ -300,18 +301,27 @@ export default function HomeView() {
         <div className="section card">
           <div style={{ display: "flex", justifyContent: "space-between" }}>
             <strong>実績に含めない費用</strong>
-            <span className="amount">{formatYen(excludedTotal)}</span>
+            <button
+              type="button"
+              className="amount amount-button"
+              onClick={() => setExcludedListExpanded((expanded) => !expanded)}
+            >
+              {formatYen(excludedTotal)}
+            </button>
           </div>
           <p className="muted">
             予算実績・月次サマリーの集計からは除外していますが、実際に口座から引き落とされる・
             カードに請求される金額には含まれます。クレジットカードの引き落としや口座間の資金移動など、
-            重複・無駄な項目は取引詳細画面から「重複・口座間移動」に設定すると、この一覧から除外できます
+            重複・無駄な項目は取引詳細画面から「重複・口座間移動」に設定すると、この一覧から除外できます。
+            金額をタップすると内訳を確認できます
           </p>
-          <div className="list">
-            {excludedTx.map((t) => (
-              <TransactionRow key={t.id} transaction={t} fundingSources={fundingSources} />
-            ))}
-          </div>
+          {excludedListExpanded && (
+            <div className="list">
+              {excludedTx.map((t) => (
+                <TransactionRow key={t.id} transaction={t} fundingSources={fundingSources} />
+              ))}
+            </div>
+          )}
         </div>
       )}
 
