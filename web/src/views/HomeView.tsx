@@ -77,18 +77,15 @@ export default function HomeView() {
     importConfirmedAt,
     merchantAliases
   );
-  // 翌月の引き落とし予想は、ホーム画面で表示中の月(month)ではなく常に実際の
-  // 現在月を基準にする(過去月・未来月を見ているときもカードが消えないように)
-  const today = new Date();
   const nextMonthDebits = nextMonthBankDebitProjection(
-    today,
+    month,
     transactions,
     recurringOverrides,
     specificMonthPlans,
     merchantAliases,
     fundingSources
   );
-  const nextMonthLabel = formatYearMonth(new Date(today.getFullYear(), today.getMonth() + 1, 1));
+  const nextMonthLabel = formatYearMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1));
   const importDate = effectiveLastImportDate(transactions, importConfirmedAt);
 
   const currentBonusPeriod = findBonusPeriodForMonth(bonusPeriods, month.getMonth() + 1);
@@ -336,34 +333,32 @@ export default function HomeView() {
           ) : (
             <>
               <p className="muted">
-                電気代等の毎月定常費用(過去実績から推定)と、クレジットカードの利用額確定分(通常分は今月分、ボーナス払い分は直近の実績)を、引き落とし口座ごとに見積もったものです
+                電気代等の毎月定常費用とクレジットカードの利用額を、引き落とし口座ごとに「一般」「ボーナス」に分けて見積もったものです。翌月分の実績が既にある場合はその実績を、無い場合は過去の実績から見積もった金額を表示します
               </p>
               {nextMonthDebits.accounts.map((bucket) => (
                 <div key={bucket.fundingSourceID} style={{ marginTop: 12 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between" }}>
-                    <strong>{bucket.fundingSourceName}</strong>
-                    <span className="amount">{formatYen(bucket.total)}</span>
-                  </div>
+                  <strong>{bucket.fundingSourceName}</strong>
                   <div className="list" style={{ marginTop: 4 }}>
-                    {bucket.breakdown.map((item) => (
-                      <div
-                        key={item.key}
-                        className="list-row"
-                        style={{ justifyContent: "space-between" }}
-                      >
-                        <span>
-                          {item.merchant}
-                          {item.expectedDate && (
-                            <span className="muted">
-                              {" "}
-                              ({new Date(item.expectedDate).getMonth() + 1}/
-                              {new Date(item.expectedDate).getDate()}頃)
-                            </span>
-                          )}
-                        </span>
-                        <span className="muted">{formatYen(item.amount)}</span>
-                      </div>
-                    ))}
+                    <div className="list-row" style={{ justifyContent: "space-between" }}>
+                      <span>
+                        一般
+                        {bucket.general.confirmed > 0 && (
+                          <span className="muted"> (うち確定 {formatYen(bucket.general.confirmed)})</span>
+                        )}
+                      </span>
+                      <span className="amount">
+                        {formatYen(bucket.general.confirmed + bucket.general.estimated)}
+                      </span>
+                    </div>
+                    <div className="list-row" style={{ justifyContent: "space-between" }}>
+                      <span>
+                        ボーナス
+                        {bucket.bonus.confirmed > 0 && (
+                          <span className="muted"> (うち確定 {formatYen(bucket.bonus.confirmed)})</span>
+                        )}
+                      </span>
+                      <span className="amount">{formatYen(bucket.bonus.confirmed + bucket.bonus.estimated)}</span>
+                    </div>
                   </div>
                 </div>
               ))}
