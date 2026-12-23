@@ -14,7 +14,6 @@ export default function FundingSourceManageView() {
   const [url, setUrl] = useState("");
   const [shortcutName, setShortcutName] = useState("");
   const [linkedBankAccountID, setLinkedBankAccountID] = useState("");
-  const [linkedBonusBankAccountID, setLinkedBonusBankAccountID] = useState("");
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDisplayName, setEditDisplayName] = useState("");
@@ -23,7 +22,6 @@ export default function FundingSourceManageView() {
   const [editUrl, setEditUrl] = useState("");
   const [editShortcutName, setEditShortcutName] = useState("");
   const [editLinkedBankAccountID, setEditLinkedBankAccountID] = useState("");
-  const [editLinkedBonusBankAccountID, setEditLinkedBonusBankAccountID] = useState("");
 
   const bankAccountSources = (fundingSources ?? []).filter((s) => s.kind === "bankAccount");
 
@@ -41,14 +39,11 @@ export default function FundingSourceManageView() {
       shortcutName: shortcutName.trim() === "" ? undefined : shortcutName.trim(),
       displayOrder: order,
       linkedBankAccountID: kind === "creditCard" && linkedBankAccountID !== "" ? linkedBankAccountID : undefined,
-      linkedBonusBankAccountID:
-        kind === "creditCard" && linkedBonusBankAccountID !== "" ? linkedBonusBankAccountID : undefined,
     });
     setDisplayName("");
     setUrl("");
     setShortcutName("");
     setLinkedBankAccountID("");
-    setLinkedBonusBankAccountID("");
   }
 
   async function removeSource(id: string) {
@@ -74,7 +69,6 @@ export default function FundingSourceManageView() {
     setEditUrl(source.statementDeepLinkURL);
     setEditShortcutName(source.shortcutName ?? "");
     setEditLinkedBankAccountID(source.linkedBankAccountID ?? "");
-    setEditLinkedBonusBankAccountID(source.linkedBonusBankAccountID ?? "");
   }
 
   function cancelEdit() {
@@ -93,10 +87,6 @@ export default function FundingSourceManageView() {
       shortcutName: editShortcutName.trim() === "" ? undefined : editShortcutName.trim(),
       linkedBankAccountID:
         editKind === "creditCard" && editLinkedBankAccountID !== "" ? editLinkedBankAccountID : undefined,
-      linkedBonusBankAccountID:
-        editKind === "creditCard" && editLinkedBonusBankAccountID !== ""
-          ? editLinkedBonusBankAccountID
-          : undefined,
     });
     setEditingId(null);
   }
@@ -149,36 +139,20 @@ export default function FundingSourceManageView() {
                 </div>
               )}
               {editKind === "creditCard" && (
-                <>
-                  <div className="form-row">
-                    <label>引き落とし口座</label>
-                    <select
-                      value={editLinkedBankAccountID}
-                      onChange={(e) => setEditLinkedBankAccountID(e.target.value)}
-                    >
-                      <option value="">(未設定)</option>
-                      {bankAccountSources.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.displayName}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="form-row">
-                    <label>ボーナス払い引き落とし口座</label>
-                    <select
-                      value={editLinkedBonusBankAccountID}
-                      onChange={(e) => setEditLinkedBonusBankAccountID(e.target.value)}
-                    >
-                      <option value="">(未設定・通常と同じ口座)</option>
-                      {bankAccountSources.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.displayName}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </>
+                <div className="form-row">
+                  <label>引き落とし口座</label>
+                  <select
+                    value={editLinkedBankAccountID}
+                    onChange={(e) => setEditLinkedBankAccountID(e.target.value)}
+                  >
+                    <option value="">(未設定)</option>
+                    {bankAccountSources.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.displayName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               )}
               <div className="button-row">
                 <button type="button" className="btn-primary" onClick={saveEdit}>
@@ -201,22 +175,13 @@ export default function FundingSourceManageView() {
                       : source.statementDeepLinkURL}
                   </div>
                   {source.kind === "creditCard" && (
-                    <>
-                      <div className="muted">
-                        引き落とし口座:{" "}
-                        {source.linkedBankAccountID
-                          ? (bankAccountSources.find((s) => s.id === source.linkedBankAccountID)?.displayName ??
-                            "不明")
-                          : "未設定"}
-                      </div>
-                      <div className="muted">
-                        ボーナス払い引き落とし口座:{" "}
-                        {source.linkedBonusBankAccountID
-                          ? (bankAccountSources.find((s) => s.id === source.linkedBonusBankAccountID)
-                              ?.displayName ?? "不明")
-                          : "未設定(通常と同じ口座)"}
-                      </div>
-                    </>
+                    <div className="muted">
+                      引き落とし口座:{" "}
+                      {source.linkedBankAccountID
+                        ? (bankAccountSources.find((s) => s.id === source.linkedBankAccountID)?.displayName ??
+                          "不明")
+                        : "未設定"}
+                    </div>
                   )}
                 </div>
                 <div className="button-row" style={{ marginBottom: 0 }}>
@@ -287,33 +252,17 @@ export default function FundingSourceManageView() {
           </div>
         )}
         {kind === "creditCard" && (
-          <>
-            <div className="form-row">
-              <label>引き落とし口座</label>
-              <select value={linkedBankAccountID} onChange={(e) => setLinkedBankAccountID(e.target.value)}>
-                <option value="">(未設定)</option>
-                {bankAccountSources.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.displayName}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="form-row">
-              <label>ボーナス払い引き落とし口座</label>
-              <select
-                value={linkedBonusBankAccountID}
-                onChange={(e) => setLinkedBonusBankAccountID(e.target.value)}
-              >
-                <option value="">(未設定・通常と同じ口座)</option>
-                {bankAccountSources.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.displayName}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </>
+          <div className="form-row">
+            <label>引き落とし口座</label>
+            <select value={linkedBankAccountID} onChange={(e) => setLinkedBankAccountID(e.target.value)}>
+              <option value="">(未設定)</option>
+              {bankAccountSources.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.displayName}
+                </option>
+              ))}
+            </select>
+          </div>
         )}
         <button type="button" className="btn-primary" onClick={addSource}>
           追加

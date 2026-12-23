@@ -333,7 +333,7 @@ export default function HomeView() {
           ) : (
             <>
               <p className="muted">
-                電気代等の毎月定常費用(過去実績から推定)と、クレジットカードの今月分利用額(確定分のみ)を、引き落とし口座ごとに見積もったものです
+                電気代等の毎月定常費用(過去実績から推定)と、クレジットカードの利用額確定分(通常分は今月分、ボーナス払い分は直近の実績)を、引き落とし口座ごとに見積もったものです
               </p>
               {nextMonthDebits.accounts.map((bucket) => (
                 <div key={bucket.fundingSourceID} style={{ marginTop: 12 }}>

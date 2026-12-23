@@ -237,12 +237,10 @@ export interface FundingSource {
   statementDeepLinkURL: string; // launchType="url"の場合、明細ページへの直リンク
   shortcutName?: string; // launchType="shortcut"の場合、shortcuts://run-shortcutで起動するショートカット名
   displayOrder: number; // 取り込み元選択画面・管理画面での並び順
-  /** kind="creditCard"の場合、このカードの通常分の請求が引き落とされる銀行口座(別のFundingSource.id)。
-   * 翌月の引き落とし予想でカード請求額をどの口座に合算するかの判定に使う(未設定は紐付けなし) */
+  /** kind="creditCard"の場合、このカードの請求(通常分・ボーナス払い分とも)が引き落とされる
+   * 銀行口座(別のFundingSource.id)。翌月の引き落とし予想でカード請求額をどの口座に合算するかの
+   * 判定に使う(未設定は紐付けなし) */
   linkedBankAccountID?: string;
-  /** kind="creditCard"の場合、このカードのボーナス払い指定分の請求が引き落とされる銀行口座。
-   * 通常分と引き落とし口座が異なるカード向け(未設定ならlinkedBankAccountIDと同じ口座として扱う) */
-  linkedBonusBankAccountID?: string;
 }
 
 /** 月次サマリー(対予算・対収入。docs/design.md 3.3) */

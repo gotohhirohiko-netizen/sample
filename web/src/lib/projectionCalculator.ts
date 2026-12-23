@@ -315,8 +315,7 @@ const MONTHLY_LOOKBACK_MONTHS = 3;
 
 export interface NextMonthDebitProjectionResult {
   accounts: NextMonthBankAccountDebitProjection[];
-  /** 引き落とし口座が未設定のため集計から除外した項目名(カード名、またはボーナス払い分のみ
-   * 未設定の場合は"カード名(ボーナス払い分)") */
+  /** 引き落とし口座(linkedBankAccountID)が未設定のため集計から除外したクレジットカード名 */
   unlinkedCreditCards: string[];
 }
 
@@ -334,13 +333,15 @@ export interface NextMonthDebitProjectionResult {
  *   そのまま合算する(未発生のため発生日は推定しない)
  * ・いずれも、その店名の直近の取引の取り込み元がbankAccount種別の場合のみ
  *   対象とする
- * ・クレジットカードは、今月の利用額(確定済みの実績のみ。月末までの延伸予想は
- *   不確実なため行わない)がそのまま翌月の引き落としになるため、カードごとに
- *   設定した引き落とし口座(FundingSource.linkedBankAccountID)の内訳として
- *   合算する。ボーナス払い指定分は、通常分と引き落とし口座が異なるカードが
- *   あるため、通常分とは別の明細として分けて表示し、ボーナス払い専用の
- *   引き落とし口座(linkedBonusBankAccountID、未設定ならlinkedBankAccountIDと
- *   同じ口座)に合算する。引き落とし口座が未設定の分は集計できないため、
+ * ・クレジットカードの通常利用分は、今月の利用額(確定済みの実績のみ。月末
+ *   までの延伸予想は不確実なため行わない)がそのまま翌月の引き落としになる
+ *   ため、カードごとに設定した引き落とし口座(FundingSource.linkedBankAccountID)
+ *   の内訳として合算する
+ * ・クレジットカードのボーナス払い指定分は、購入月と実際の引き落とし月が
+ *   ずれることが多く今月分が0でも実績が無いとは限らないため、毎月定常費用と
+ *   同様に直近で実績がある月(最大MONTHLY_LOOKBACK_MONTHSヶ月さかのぼる)の
+ *   金額をそのまま採用し、通常分とは別の明細として同じ口座に合算する
+ * ・いずれも、引き落とし口座が未設定のカードは集計できないため、
  *   unlinkedCreditCardsで未設定であることを呼び出し元に伝える
  *
  * 今月以外の月ではnullを返す(来月予想が意味を持たないため)。
@@ -442,10 +443,13 @@ export function nextMonthBankDebitProjection(
     });
   }
 
-  // クレジットカードの確定額は、通常分とボーナス払い指定分を分けて合算する
-  // (カードによっては、ボーナス払い指定分だけ別の口座から引き落とされることが
-  // あるため、通常分とボーナス払い指定分それぞれに引き落とし口座を設定できる
-  // ようにしている。ボーナス払い用の口座が未設定の場合は通常分と同じ口座を使う)
+  // クレジットカードの確定額は、通常分とボーナス払い指定分を分けて合算し、
+  // どちらも同じ引き落とし口座(linkedBankAccountID)に合算する。
+  // ・通常分は、今月の利用額がそのまま来月請求になるため「今月分」のみを見る
+  // ・ボーナス払い指定分は、購入してもその月のうちに引き落としがあるとは限らず
+  //   (ボーナス払いは間隔を空けて発生することが多い)、今月分が0でも直近の
+  //   実績が無いとは限らないため、毎月定常費用と同様にMONTHLY_LOOKBACK_MONTHS
+  //   ヶ月さかのぼって直近の実績を採用する
   function isConfirmedCardExpense(t: Transaction): boolean {
     return t.type === "expense" && !t.excludedFromBudget;
   }
@@ -453,48 +457,57 @@ export function nextMonthBankDebitProjection(
   const unlinkedCreditCards: string[] = [];
   const creditCardSources = fundingSources.filter((f) => f.kind === "creditCard");
   for (const card of creditCardSources) {
-    const thisMonthCardTx = transactions.filter(
-      (t) =>
-        isConfirmedCardExpense(t) && t.sourceInstitutionID === card.id && isSameMonth(new Date(t.date), month)
-    );
-    const regularAmount = thisMonthCardTx
-      .filter((t) => !t.isBonusPayment)
-      .reduce((sum, t) => sum + t.amount, 0);
-    const bonusAmount = thisMonthCardTx
-      .filter((t) => t.isBonusPayment)
+    const regularAmount = transactions
+      .filter(
+        (t) =>
+          isConfirmedCardExpense(t) &&
+          !t.isBonusPayment &&
+          t.sourceInstitutionID === card.id &&
+          isSameMonth(new Date(t.date), month)
+      )
       .reduce((sum, t) => sum + t.amount, 0);
 
-    if (regularAmount !== 0) {
-      const bankAccount = card.linkedBankAccountID
-        ? fundingSources.find((f) => f.id === card.linkedBankAccountID && f.kind === "bankAccount")
-        : undefined;
-      if (!bankAccount) {
-        unlinkedCreditCards.push(card.displayName);
-      } else {
-        addToBucket(bankAccount, {
-          merchant: `${card.displayName}(今月分請求・確定分のみ)`,
-          key: `card:${card.id}`,
-          amount: regularAmount,
-          expectedDate: null,
-        });
+    let bonusAmount = 0;
+    for (let back = 0; back < MONTHLY_LOOKBACK_MONTHS; back++) {
+      const target = new Date(month.getFullYear(), month.getMonth() - back, 1);
+      const inTarget = transactions.filter(
+        (t) =>
+          isConfirmedCardExpense(t) &&
+          t.isBonusPayment &&
+          t.sourceInstitutionID === card.id &&
+          isSameMonth(new Date(t.date), target)
+      );
+      if (inTarget.length > 0) {
+        bonusAmount = inTarget.reduce((sum, t) => sum + t.amount, 0);
+        break;
       }
     }
 
+    if (regularAmount === 0 && bonusAmount === 0) continue;
+
+    const bankAccount = card.linkedBankAccountID
+      ? fundingSources.find((f) => f.id === card.linkedBankAccountID && f.kind === "bankAccount")
+      : undefined;
+    if (!bankAccount) {
+      unlinkedCreditCards.push(card.displayName);
+      continue;
+    }
+
+    if (regularAmount !== 0) {
+      addToBucket(bankAccount, {
+        merchant: `${card.displayName}(今月分請求・確定分のみ)`,
+        key: `card:${card.id}`,
+        amount: regularAmount,
+        expectedDate: null,
+      });
+    }
     if (bonusAmount !== 0) {
-      const bonusAccountID = card.linkedBonusBankAccountID ?? card.linkedBankAccountID;
-      const bankAccount = bonusAccountID
-        ? fundingSources.find((f) => f.id === bonusAccountID && f.kind === "bankAccount")
-        : undefined;
-      if (!bankAccount) {
-        unlinkedCreditCards.push(`${card.displayName}(ボーナス払い分)`);
-      } else {
-        addToBucket(bankAccount, {
-          merchant: `${card.displayName}(今月分ボーナス払い確定分)`,
-          key: `card-bonus:${card.id}`,
-          amount: bonusAmount,
-          expectedDate: null,
-        });
-      }
+      addToBucket(bankAccount, {
+        merchant: `${card.displayName}(ボーナス払い確定分・直近実績より)`,
+        key: `card-bonus:${card.id}`,
+        amount: bonusAmount,
+        expectedDate: null,
+      });
     }
   }
 
