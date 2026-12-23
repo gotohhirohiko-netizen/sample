@@ -3,7 +3,12 @@ import { Link, useNavigate } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "../lib/db";
 import { monthlySummary } from "../lib/budgetCalculator";
-import { bankDebitProjection, effectiveLastImportDate, monthEndExpenseProjection } from "../lib/projectionCalculator";
+import {
+  bankDebitProjection,
+  effectiveLastImportDate,
+  monthEndExpenseProjection,
+  type AmountBreakdownItem,
+} from "../lib/projectionCalculator";
 import {
   bonusActualAmount,
   bonusCategoryPlanTotal,
@@ -26,6 +31,7 @@ export default function HomeView() {
   const [lastBackupAt, setLastBackupAt] = useState<Date | null | undefined>(undefined);
   const [importConfirmedAt, setImportConfirmedAt] = useState<Date | null>(null);
   const [shareMessage, setShareMessage] = useState<string | null>(null);
+  const [expandedDebitDetail, setExpandedDebitDetail] = useState<string | null>(null);
 
   useEffect(() => {
     loadLastBackupAt().then(setLastBackupAt);
@@ -330,33 +336,57 @@ export default function HomeView() {
               <p className="muted">
                 電気代等の毎月定常費用とクレジットカードの利用額を、引き落とし口座ごとに「一般」「ボーナス」に分けて見積もったものです。すでに実績がある場合はその実績を、無い場合は過去の実績から見積もった金額を表示します
               </p>
-              {debitProjection.accounts.map((bucket) => (
-                <div key={bucket.fundingSourceID} style={{ marginTop: 12 }}>
-                  <strong>{bucket.fundingSourceName}</strong>
-                  <div className="list" style={{ marginTop: 4 }}>
-                    <div className="list-row" style={{ justifyContent: "space-between" }}>
-                      <span>
-                        一般
-                        {bucket.general.confirmed > 0 && (
-                          <span className="muted"> (うち確定 {formatYen(bucket.general.confirmed)})</span>
-                        )}
-                      </span>
-                      <span className="amount">
-                        {formatYen(bucket.general.confirmed + bucket.general.estimated)}
-                      </span>
-                    </div>
-                    <div className="list-row" style={{ justifyContent: "space-between" }}>
-                      <span>
-                        ボーナス
-                        {bucket.bonus.confirmed > 0 && (
-                          <span className="muted"> (うち確定 {formatYen(bucket.bonus.confirmed)})</span>
-                        )}
-                      </span>
-                      <span className="amount">{formatYen(bucket.bonus.confirmed + bucket.bonus.estimated)}</span>
+              {debitProjection.accounts.map((bucket) => {
+                const generalDetailKey = `${bucket.fundingSourceID}:general`;
+                const bonusDetailKey = `${bucket.fundingSourceID}:bonus`;
+                return (
+                  <div key={bucket.fundingSourceID} style={{ marginTop: 12 }}>
+                    <strong>{bucket.fundingSourceName}</strong>
+                    <div className="list" style={{ marginTop: 4 }}>
+                      <div className="list-row" style={{ justifyContent: "space-between" }}>
+                        <span>
+                          一般
+                          {bucket.general.confirmed > 0 && (
+                            <span className="muted"> (うち確定 {formatYen(bucket.general.confirmed)})</span>
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          className="amount amount-button"
+                          onClick={() =>
+                            setExpandedDebitDetail((current) =>
+                              current === generalDetailKey ? null : generalDetailKey
+                            )
+                          }
+                        >
+                          {formatYen(bucket.general.confirmed + bucket.general.estimated)}
+                        </button>
+                      </div>
+                      {expandedDebitDetail === generalDetailKey && (
+                        <DebitDetailList items={bucket.general.items} />
+                      )}
+                      <div className="list-row" style={{ justifyContent: "space-between" }}>
+                        <span>
+                          ボーナス
+                          {bucket.bonus.confirmed > 0 && (
+                            <span className="muted"> (うち確定 {formatYen(bucket.bonus.confirmed)})</span>
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          className="amount amount-button"
+                          onClick={() =>
+                            setExpandedDebitDetail((current) => (current === bonusDetailKey ? null : bonusDetailKey))
+                          }
+                        >
+                          {formatYen(bucket.bonus.confirmed + bucket.bonus.estimated)}
+                        </button>
+                      </div>
+                      {expandedDebitDetail === bonusDetailKey && <DebitDetailList items={bucket.bonus.items} />}
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </>
           )}
           {debitProjection.unlinkedCreditCards.length > 0 && (
@@ -367,6 +397,26 @@ export default function HomeView() {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function DebitDetailList({ items }: { items: AmountBreakdownItem[] }) {
+  if (items.length === 0) {
+    return <p className="muted" style={{ marginTop: 2, marginBottom: 4 }}>内訳はありません</p>;
+  }
+  const sorted = [...items].sort((a, b) => b.amount - a.amount);
+  return (
+    <div className="list" style={{ marginTop: 2, marginBottom: 4, marginLeft: 12 }}>
+      {sorted.map((item, i) => (
+        <div key={i} className="list-row muted" style={{ justifyContent: "space-between", fontSize: "0.9em" }}>
+          <span>
+            {item.merchant}
+            {item.status === "estimated" && <span> (見込み)</span>}
+          </span>
+          <span>{formatYen(item.amount)}</span>
+        </div>
+      ))}
     </div>
   );
 }

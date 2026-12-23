@@ -132,6 +132,14 @@ button.list-row {
   margin-bottom: 10px;
 }
 
+.amount-button {
+  background: none;
+  border: none;
+  padding: 0;
+  text-decoration: underline dotted;
+  cursor: pointer;
+}
+
 .amount.income {
   color: var(--success);
 }

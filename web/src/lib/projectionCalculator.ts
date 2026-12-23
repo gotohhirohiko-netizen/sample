@@ -293,12 +293,22 @@ export function monthEndExpenseProjection(
   };
 }
 
+/** 一般・ボーナスの金額の内訳(店名ごとの明細1件分) */
+export interface AmountBreakdownItem {
+  merchant: string;
+  amount: number;
+  /** 対象月自体の実績ならconfirmed、過去の実績から見積もった金額ならestimated */
+  status: "confirmed" | "estimated";
+}
+
 /** 確定済み(対象月自体の実績)と見込み(実績がまだ無いための推定)の内訳 */
 export interface AmountBreakdown {
   /** 対象月自体にすでに実績がある場合の金額 */
   confirmed: number;
   /** 対象月の実績がまだ無いため、過去の実績等から見積もった金額 */
   estimated: number;
+  /** 店名ごとの明細(タップして内容を確認できるようにするための内訳) */
+  items: AmountBreakdownItem[];
 }
 
 /** 銀行口座(取り込み元)ごとの、引き落とし予想。一般(定常費用の銀行引き落とし+カード通常分)と
@@ -387,6 +397,30 @@ export function bankDebitProjection(
     return resolveRecurringType(t.merchant, recurringOverrides, merchantAliases) === "monthly";
   }
 
+  function displayNameForKey(key: string): string {
+    const match = transactions
+      .filter((t) => keyOf(t) === key)
+      .sort((a, b) => b.date.localeCompare(a.date))[0];
+    return match?.merchant ?? key;
+  }
+
+  /** 取引一覧を店名ごとに合算し、内訳明細として追加する */
+  function addItems(breakdown: AmountBreakdown, txs: Transaction[], status: "confirmed" | "estimated") {
+    const byKey = new Map<string, { merchant: string; amount: number }>();
+    for (const t of txs) {
+      const k = keyOf(t);
+      const existing = byKey.get(k);
+      if (existing) {
+        existing.amount += t.amount;
+      } else {
+        byKey.set(k, { merchant: t.merchant, amount: t.amount });
+      }
+    }
+    for (const { merchant, amount } of byKey.values()) {
+      breakdown.items.push({ merchant, amount, status });
+    }
+  }
+
   /** その店名キーが銀行口座引き落としとみなせる場合、対応する取り込み元を返す */
   function bankFundingSourceFor(key: string): FundingSource | undefined {
     const latest = transactions
@@ -404,8 +438,8 @@ export function bankDebitProjection(
       bucket = {
         fundingSourceID: source.id,
         fundingSourceName: source.displayName,
-        general: { confirmed: 0, estimated: 0 },
-        bonus: { confirmed: 0, estimated: 0 },
+        general: { confirmed: 0, estimated: 0, items: [] },
+        bonus: { confirmed: 0, estimated: 0, items: [] },
       };
       buckets.set(source.id, bucket);
     }
@@ -427,7 +461,9 @@ export function bankDebitProjection(
       (t) => isRelevantExpense(t) && keyOf(t) === key && isSameMonth(new Date(t.date), month)
     );
     if (monthActual.length > 0) {
-      getBucket(source).general.confirmed += monthActual.reduce((sum, t) => sum + t.amount, 0);
+      const bucket = getBucket(source);
+      bucket.general.confirmed += monthActual.reduce((sum, t) => sum + t.amount, 0);
+      addItems(bucket.general, monthActual, "confirmed");
       continue;
     }
 
@@ -443,7 +479,9 @@ export function bankDebitProjection(
       }
     }
     if (matched.length === 0) continue;
-    getBucket(source).general.estimated += matched.reduce((sum, t) => sum + t.amount, 0);
+    const bucket = getBucket(source);
+    bucket.general.estimated += matched.reduce((sum, t) => sum + t.amount, 0);
+    addItems(bucket.general, matched, "estimated");
   }
 
   // ボーナス払い指定の銀行口座直接引き落とし(クレジットカード経由ではないもの)。
@@ -477,7 +515,9 @@ export function bankDebitProjection(
       (t) => isRelevantBonusExpense(t) && keyOf(t) === key && isSameMonth(new Date(t.date), month)
     );
     if (monthActual.length > 0) {
-      getBucket(source).bonus.confirmed += monthActual.reduce((sum, t) => sum + t.amount, 0);
+      const bucket = getBucket(source);
+      bucket.bonus.confirmed += monthActual.reduce((sum, t) => sum + t.amount, 0);
+      addItems(bucket.bonus, monthActual, "confirmed");
       continue;
     }
 
@@ -493,7 +533,9 @@ export function bankDebitProjection(
       }
     }
     if (matched.length === 0) continue;
-    getBucket(source).bonus.estimated += matched.reduce((sum, t) => sum + t.amount, 0);
+    const bucket = getBucket(source);
+    bucket.bonus.estimated += matched.reduce((sum, t) => sum + t.amount, 0);
+    addItems(bucket.bonus, matched, "estimated");
   }
 
   // 毎月定常でない単発のボーナス払い銀行引き落としは、対象月自体の実績のみ反映する(見込みには含めない)
@@ -501,7 +543,9 @@ export function bankDebitProjection(
     if (!isRelevantBonusExpense(t) || isMonthlyRecurring(t) || !isSameMonth(new Date(t.date), month)) continue;
     const source = fundingSources.find((f) => f.id === t.sourceInstitutionID);
     if (source?.kind !== "bankAccount") continue;
-    getBucket(source).bonus.confirmed += t.amount;
+    const bucket = getBucket(source);
+    bucket.bonus.confirmed += t.amount;
+    addItems(bucket.bonus, [t], "confirmed");
   }
 
   const specificPlansThisMonth = specificMonthPlans.filter((p) => p.month === monthParam);
@@ -516,8 +560,14 @@ export function bankDebitProjection(
     const bucket = getBucket(source);
     if (monthActual.length > 0) {
       bucket.general.confirmed += monthActual.reduce((sum, t) => sum + t.amount, 0);
+      addItems(bucket.general, monthActual, "confirmed");
     } else {
       bucket.general.estimated += plan.amount;
+      bucket.general.items.push({
+        merchant: displayNameForKey(resolvedKey),
+        amount: plan.amount,
+        status: "estimated",
+      });
     }
   }
 
@@ -529,15 +579,14 @@ export function bankDebitProjection(
   const creditCardSources = fundingSources.filter((f) => f.kind === "creditCard");
   for (const card of creditCardSources) {
     // 通常分: カード利用から引き落としまで1ヶ月かかるため、前月の確定済み利用額をそのまま採用する
-    const regularConfirmed = transactions
-      .filter(
-        (t) =>
-          isConfirmedCardExpense(t) &&
-          !t.isBonusPayment &&
-          t.sourceInstitutionID === card.id &&
-          isSameMonth(new Date(t.date), priorMonth)
-      )
-      .reduce((sum, t) => sum + t.amount, 0);
+    const regularTx = transactions.filter(
+      (t) =>
+        isConfirmedCardExpense(t) &&
+        !t.isBonusPayment &&
+        t.sourceInstitutionID === card.id &&
+        isSameMonth(new Date(t.date), priorMonth)
+    );
+    const regularConfirmed = regularTx.reduce((sum, t) => sum + t.amount, 0);
 
     const cardBonusTx = transactions.filter(
       (t) => isConfirmedCardExpense(t) && t.isBonusPayment && t.sourceInstitutionID === card.id
@@ -545,6 +594,8 @@ export function bankDebitProjection(
 
     let bonusConfirmed = 0;
     let bonusEstimated = 0;
+    const bonusConfirmedTx: Transaction[] = [];
+    const bonusEstimatedTx: Transaction[] = [];
 
     // 毎月定常と設定されているボーナス払いは、店名ごとに個別に確定/見込みを判定する
     // (他の店名の実績の有無に影響されないようにするため、まとめて判定しない)
@@ -555,6 +606,7 @@ export function bankDebitProjection(
       );
       if (monthActual.length > 0) {
         bonusConfirmed += monthActual.reduce((sum, t) => sum + t.amount, 0);
+        bonusConfirmedTx.push(...monthActual);
         continue;
       }
       for (let back = 0; back < BONUS_LOOKBACK_MONTHS; back++) {
@@ -562,6 +614,7 @@ export function bankDebitProjection(
         const inTarget = cardBonusTx.filter((t) => keyOf(t) === key && isSameMonth(new Date(t.date), target));
         if (inTarget.length > 0) {
           bonusEstimated += inTarget.reduce((sum, t) => sum + t.amount, 0);
+          bonusEstimatedTx.push(...inTarget);
           break;
         }
       }
@@ -569,9 +622,11 @@ export function bankDebitProjection(
 
     // 毎月定常でないボーナス払い(単発の大型出費等)は、見込みには含めず、
     // 対象月自体に実績が計上されている分のみ確定額として反映する
-    bonusConfirmed += cardBonusTx
-      .filter((t) => !isMonthlyRecurring(t) && isSameMonth(new Date(t.date), month))
-      .reduce((sum, t) => sum + t.amount, 0);
+    const bonusNonRecurringTx = cardBonusTx.filter(
+      (t) => !isMonthlyRecurring(t) && isSameMonth(new Date(t.date), month)
+    );
+    bonusConfirmed += bonusNonRecurringTx.reduce((sum, t) => sum + t.amount, 0);
+    bonusConfirmedTx.push(...bonusNonRecurringTx);
 
     if (regularConfirmed === 0 && bonusConfirmed === 0 && bonusEstimated === 0) continue;
 
@@ -585,8 +640,11 @@ export function bankDebitProjection(
 
     const bucket = getBucket(bankAccount);
     bucket.general.confirmed += regularConfirmed;
+    addItems(bucket.general, regularTx, "confirmed");
     bucket.bonus.confirmed += bonusConfirmed;
+    addItems(bucket.bonus, bonusConfirmedTx, "confirmed");
     bucket.bonus.estimated += bonusEstimated;
+    addItems(bucket.bonus, bonusEstimatedTx, "estimated");
   }
 
   const accounts = Array.from(buckets.values()).sort((a, b) => {
