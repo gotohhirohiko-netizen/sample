@@ -42,6 +42,16 @@ export interface SpecificMerchantProjection {
   posted: boolean;
 }
 
+/** 比例費用のカテゴリ(大カテゴリ)ごとの内訳 */
+export interface ProportionalCategoryBreakdown {
+  majorCategoryID: string | null;
+  majorCategoryName: string;
+  /** そのカテゴリの日割り計算に用いた実績(前回取り込み日の前日分まで) */
+  actual: number;
+  /** そのカテゴリの実績を、全体と同じ日割り比率で月末まで延伸した予想額 */
+  projected: number;
+}
+
 export interface MonthEndProjection {
   /** 毎月定常費用(電気代等)の予想額合計。店名ごとに今月/先月実績の大きい方を採用して合算する */
   recurringProjected: number;
@@ -55,6 +65,8 @@ export interface MonthEndProjection {
   proportionalTransactions: Transaction[];
   /** 比例費用を月末まで延伸した予想額 */
   proportionalProjected: number;
+  /** proportionalProjectedのカテゴリ(大カテゴリ)ごとの内訳。予想額の大きい順 */
+  proportionalBreakdown: ProportionalCategoryBreakdown[];
   /**
    * 予算枠内費用(変動費でないカテゴリの突発扱い支出)の今月実績合計。
    * あらかじめ設定した予算枠内でやりくりする費用として、日割り延伸せず
@@ -139,6 +151,13 @@ export function monthEndExpenseProjection(
 
   function keyOf(t: Transaction): string {
     return resolveMerchantAliasKey(merchantMatchKey(t.merchant), merchantAliases);
+  }
+
+  function majorCategoryOf(t: Transaction): MajorCategory | undefined {
+    if (t.subcategoryID == null) return undefined;
+    const sub = subcategories.find((s) => s.id === t.subcategoryID);
+    if (!sub) return undefined;
+    return majorCategories.find((m) => m.id === sub.majorCategoryID);
   }
 
   function isVariableExpenseTransaction(t: Transaction): boolean {
@@ -256,6 +275,26 @@ export function monthEndExpenseProjection(
   const proportionalActual = proportionalTransactions.reduce((sum, t) => sum + t.amount, 0);
   const proportionalProjected = (proportionalActual / daysElapsed) * totalDays;
 
+  const proportionalActualByMajorCategory = new Map<string, number>();
+  for (const t of proportionalTransactions) {
+    const major = majorCategoryOf(t);
+    const id = major?.id ?? "";
+    proportionalActualByMajorCategory.set(
+      id,
+      (proportionalActualByMajorCategory.get(id) ?? 0) + t.amount
+    );
+  }
+  const proportionalBreakdown: ProportionalCategoryBreakdown[] = Array.from(
+    proportionalActualByMajorCategory.entries()
+  )
+    .map(([id, actual]) => ({
+      majorCategoryID: id === "" ? null : id,
+      majorCategoryName: id === "" ? "未分類" : (majorCategories.find((m) => m.id === id)?.name ?? id),
+      actual,
+      projected: (actual / daysElapsed) * totalDays,
+    }))
+    .sort((a, b) => b.projected - a.projected);
+
   const fixedBudgetTransactions = spontaneousThisMonth
     .filter((t) => !isVariableExpenseTransaction(t))
     .sort((a, b) => b.date.localeCompare(a.date));
@@ -319,6 +358,7 @@ export function monthEndExpenseProjection(
     proportionalActual,
     proportionalTransactions,
     proportionalProjected,
+    proportionalBreakdown,
     fixedBudgetActual,
     fixedBudgetTransactions,
     totalProjected: recurringProjected + proportionalProjected + specificProjected + fixedBudgetActual,
