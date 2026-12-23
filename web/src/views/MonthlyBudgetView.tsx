@@ -7,9 +7,10 @@ import {
   expectedPaceRatio,
   unclassifiedActualAmount,
 } from "../lib/budgetCalculator";
-import { formatRemaining, formatYen, monthToParam, parseMonthParam } from "../lib/dateUtils";
+import { formatRemaining, formatYen, isSameMonth, monthToParam, parseMonthParam } from "../lib/dateUtils";
 import BudgetProgressBar from "../components/BudgetProgressBar";
 import MonthPicker from "../components/MonthPicker";
+import TransactionRow from "../components/TransactionRow";
 
 /** 月次収支確認機能(カテゴリ別 予算・実績)(要件定義書 4.5) */
 export default function MonthlyBudgetView() {
@@ -28,8 +29,9 @@ export default function MonthlyBudgetView() {
   const subcategories = useLiveQuery(() => db.subcategories.toArray(), []);
   const budgetSettings = useLiveQuery(() => db.categoryBudgetSettings.toArray(), []);
   const transactions = useLiveQuery(() => db.transactions.toArray(), []);
+  const fundingSources = useLiveQuery(() => db.fundingSources.toArray(), []);
 
-  if (!majorCategories || !subcategories || !budgetSettings || !transactions) {
+  if (!majorCategories || !subcategories || !budgetSettings || !transactions || !fundingSources) {
     return <p className="muted">読み込み中...</p>;
   }
 
@@ -46,6 +48,13 @@ export default function MonthlyBudgetView() {
       0
     ) + unclassifiedActual;
   const totalOver = totalBudget > 0 && totalActual > totalBudget;
+
+  const excludedTx = transactions
+    .filter((t) => isSameMonth(new Date(t.date), month) && t.excludedFromBudget)
+    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  const excludedTotal = excludedTx
+    .filter((t) => t.type === "expense")
+    .reduce((sum, t) => sum + t.amount, 0);
 
   return (
     <div>
@@ -136,6 +145,24 @@ export default function MonthlyBudgetView() {
           </Link>
         )}
       </div>
+
+      {excludedTx.length > 0 && (
+        <div className="section card">
+          <div style={{ display: "flex", justifyContent: "space-between" }}>
+            <strong>実績に含めない費用</strong>
+            <span className="amount">{formatYen(excludedTotal)}</span>
+          </div>
+          <p className="muted">
+            予算実績・月次サマリーの集計からは除外していますが、実際に口座から引き落とされる・
+            カードに請求される金額には含まれます
+          </p>
+          <div className="list">
+            {excludedTx.map((t) => (
+              <TransactionRow key={t.id} transaction={t} fundingSources={fundingSources} />
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

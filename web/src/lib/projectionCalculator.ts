@@ -350,7 +350,9 @@ export interface DebitProjectionResult {
  *
  * 一般(ボーナス払いでない)/ボーナス(ボーナス払い指定)の振り分けは
  * isBonusPaymentフラグで判定し、銀行口座直接引き落とし・クレジットカード
- * のどちらにも共通して適用する。
+ * のどちらにも共通して適用する。excludedFromBudget(予算実績の集計からは
+ * 除外する設定)は、実際の口座引き落とし・カード請求額には影響しないため、
+ * この予想では除外せずそのまま計上する。
  *
  * 銀行口座直接引き落とし(bankDirect)/クレジットカード経由(creditCard)で
  * まず分け、それぞれの内訳として一般/ボーナスに分ける。
@@ -399,8 +401,10 @@ export function bankDebitProjection(
     return resolveMerchantAliasKey(merchantMatchKey(t.merchant), merchantAliases);
   }
 
+  // excludedFromBudgetは予算実績の集計から除外する設定だが、実際に口座から
+  // 引き落とされる金額には影響しないため、ここでは除外しない
   function isRelevantExpense(t: Transaction): boolean {
-    return t.type === "expense" && !t.excludedFromBudget && !t.isBonusPayment;
+    return t.type === "expense" && !t.isBonusPayment;
   }
 
   function isMonthlyRecurring(t: Transaction): boolean {
@@ -503,7 +507,7 @@ export function bankDebitProjection(
   // ボーナス払い指定の銀行口座直接引き落とし(クレジットカード経由ではないもの)。
   // isRelevantExpenseはボーナス払いを除外しているため、ここでは別途ボーナス払いのみを対象にする
   function isRelevantBonusExpense(t: Transaction): boolean {
-    return t.type === "expense" && !t.excludedFromBudget && t.isBonusPayment;
+    return t.type === "expense" && t.isBonusPayment;
   }
 
   /** その店名キーのボーナス払いが銀行口座引き落としとみなせる場合、対応する取り込み元を返す */
@@ -587,8 +591,10 @@ export function bankDebitProjection(
     }
   }
 
+  // excludedFromBudgetは予算実績の集計から除外する設定だが、カード請求額には
+  // そのまま計上されるため、ここでは除外しない
   function isConfirmedCardExpense(t: Transaction): boolean {
-    return t.type === "expense" && !t.excludedFromBudget;
+    return t.type === "expense";
   }
 
   const unlinkedCreditCards: string[] = [];
