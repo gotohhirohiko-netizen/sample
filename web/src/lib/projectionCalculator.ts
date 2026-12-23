@@ -294,69 +294,71 @@ export function monthEndExpenseProjection(
 }
 
 /** 確定済み(対象月自体の実績)と見込み(実績がまだ無いための推定)の内訳 */
-export interface NextMonthAmountBreakdown {
-  /** 翌月(予想対象月)自体にすでに実績がある場合の金額 */
+export interface AmountBreakdown {
+  /** 対象月自体にすでに実績がある場合の金額 */
   confirmed: number;
-  /** 翌月の実績がまだ無いため、過去の実績等から見積もった金額 */
+  /** 対象月の実績がまだ無いため、過去の実績等から見積もった金額 */
   estimated: number;
 }
 
-/** 銀行口座(取り込み元)ごとの、翌月の引き落とし予想。一般(定常費用の銀行引き落とし+カード通常分)と
+/** 銀行口座(取り込み元)ごとの、引き落とし予想。一般(定常費用の銀行引き落とし+カード通常分)と
  * ボーナス(カードのボーナス払い指定分)を分けて金額のみ保持する */
-export interface NextMonthBankAccountDebitProjection {
+export interface BankAccountDebitProjection {
   fundingSourceID: string;
   fundingSourceName: string;
-  general: NextMonthAmountBreakdown;
-  bonus: NextMonthAmountBreakdown;
+  general: AmountBreakdown;
+  bonus: AmountBreakdown;
 }
 
-/** 毎月定常費用・ボーナス払いについて、来月分の金額を推定する際にさかのぼる最大月数 */
+/** 毎月定常費用・ボーナス払いについて、金額を推定する際にさかのぼる最大月数 */
 const MONTHLY_LOOKBACK_MONTHS = 3;
 
-export interface NextMonthDebitProjectionResult {
-  accounts: NextMonthBankAccountDebitProjection[];
+export interface DebitProjectionResult {
+  accounts: BankAccountDebitProjection[];
   /** 引き落とし口座(linkedBankAccountID)が未設定のため集計から除外したクレジットカード名 */
   unlinkedCreditCards: string[];
 }
 
 /**
- * ホーム画面で表示中の月(month)の翌月に、銀行口座(取り込み元の種別が
- * bankAccount)から引き落とされると見込まれる費用の合計を、口座ごとに
- * 計算する(要件: 電気代等の銀行口座直接引き落としは当月にいきなり
- * 引き落とされるため、前月以前の履歴から来月分を見越して、引き落とし用の
- * 口座にいくら入れておくべきか把握したい)。monthが実際の現在月でなくても
- * (過去・未来の月を見ていても)その月の翌月を対象に計算する。
+ * ホーム画面で表示中の月(month)に、銀行口座(取り込み元の種別がbankAccount)
+ * から引き落とされると見込まれる費用の合計を、口座ごとに計算する(要件:
+ * 電気代等の銀行口座直接引き落としは当月にいきなり引き落とされるため、
+ * 前月以前の履歴から当月分を見越して、引き落とし用の口座にいくら入れて
+ * おくべきか把握したい)。monthが実際の現在月でまだ途中の場合、その月の
+ * うちすでに実績が計上済みの分はconfirmed、まだ計上されていない分は
+ * 見込みとしてestimatedに分類する。
  *
- * ・毎月定常費用(取引詳細画面で店名ごとに「毎月定常」と設定)は、翌月
- *   自体にすでに実績があればその金額をconfirmedとして採用する(時間が
- *   経過して翌月の実績が計上済みの場合)。実績が無ければ、monthより前へ
- *   最大MONTHLY_LOOKBACK_MONTHSヶ月さかのぼって直近の実績をestimatedとして
- *   採用する
- * ・該当月定常費用(SpecificMonthPlan)も同様に、翌月自体の実績があれば
+ * ・毎月定常費用(取引詳細画面で店名ごとに「毎月定常」と設定)は、month
+ *   自体にすでに実績があればその金額をconfirmedとして採用する。実績が
+ *   無ければ、monthの前月から最大MONTHLY_LOOKBACK_MONTHSヶ月さかのぼって
+ *   直近の実績をestimatedとして採用する
+ * ・該当月定常費用(SpecificMonthPlan)も同様に、month自体の実績があれば
  *   confirmed、無ければ計画金額をestimatedとして採用する
  * ・いずれも、その店名の直近の取引の取り込み元がbankAccount種別の場合のみ
  *   対象とし、generalに合算する
- * ・クレジットカードの通常利用分は、翌月自体にすでに実績があればconfirmed、
- *   無ければmonth(表示中の月)の確定済み利用額をestimatedとして採用し、
+ * ・クレジットカードの通常利用分は、カードの利用から引き落としまで1ヶ月
+ *   かかるため、前月の確定済み利用額をconfirmedとしてそのまま採用し、
  *   カードごとに設定した引き落とし口座(FundingSource.linkedBankAccountID)の
  *   generalに合算する
- * ・クレジットカードのボーナス払い指定分は、翌月自体にすでに実績があれば
- *   confirmed、無ければ購入月と引き落とし月がずれやすいことを踏まえ
- *   monthより前へ最大MONTHLY_LOOKBACK_MONTHSヶ月さかのぼった直近の実績を
- *   estimatedとして採用し、同じ口座のbonusに合算する
+ * ・クレジットカードのボーナス払い指定分は、month自体にすでに実績が
+ *   あればconfirmed(ボーナス払いか否かに関わらずmonthの実績全額)として
+ *   採用する。実績が無ければ、店名ごとに「毎月定常」と設定されている
+ *   ボーナス払いのみを対象に、monthの前月から最大MONTHLY_LOOKBACK_MONTHS
+ *   ヶ月さかのぼった直近の実績をestimatedとして採用する(毎月定常でない
+ *   単発のボーナス払いは、実績が無い限り見込みに含めない)
  * ・引き落とし口座が未設定のカードは集計できないため、unlinkedCreditCards
  *   で未設定であることを呼び出し元に伝える
  */
-export function nextMonthBankDebitProjection(
+export function bankDebitProjection(
   month: Date,
   transactions: Transaction[],
   recurringOverrides: RecurringOverride[],
   specificMonthPlans: SpecificMonthPlan[],
   merchantAliases: MerchantAlias[],
   fundingSources: FundingSource[]
-): NextMonthDebitProjectionResult {
-  const nextMonth = new Date(month.getFullYear(), month.getMonth() + 1, 1);
-  const nextMonthParam = monthToParam(nextMonth);
+): DebitProjectionResult {
+  const priorMonth = new Date(month.getFullYear(), month.getMonth() - 1, 1);
+  const monthParam = monthToParam(month);
 
   function keyOf(t: Transaction): string {
     return resolveMerchantAliasKey(merchantMatchKey(t.merchant), merchantAliases);
@@ -364,6 +366,10 @@ export function nextMonthBankDebitProjection(
 
   function isRelevantExpense(t: Transaction): boolean {
     return t.type === "expense" && !t.excludedFromBudget && !t.isBonusPayment;
+  }
+
+  function isMonthlyRecurring(t: Transaction): boolean {
+    return resolveRecurringType(t.merchant, recurringOverrides, merchantAliases) === "monthly";
   }
 
   /** その店名キーが銀行口座引き落としとみなせる場合、対応する取り込み元を返す */
@@ -376,8 +382,8 @@ export function nextMonthBankDebitProjection(
     return source?.kind === "bankAccount" ? source : undefined;
   }
 
-  const buckets = new Map<string, NextMonthBankAccountDebitProjection>();
-  function getBucket(source: FundingSource): NextMonthBankAccountDebitProjection {
+  const buckets = new Map<string, BankAccountDebitProjection>();
+  function getBucket(source: FundingSource): BankAccountDebitProjection {
     let bucket = buckets.get(source.id);
     if (!bucket) {
       bucket = {
@@ -394,7 +400,7 @@ export function nextMonthBankDebitProjection(
   const monthlyKeys = new Set(
     transactions
       .filter((t) => isRelevantExpense(t))
-      .filter((t) => resolveRecurringType(t.merchant, recurringOverrides, merchantAliases) === "monthly")
+      .filter((t) => isMonthlyRecurring(t))
       .map((t) => keyOf(t))
   );
 
@@ -402,17 +408,17 @@ export function nextMonthBankDebitProjection(
     const source = bankFundingSourceFor(key);
     if (!source) continue;
 
-    const nextMonthActual = transactions.filter(
-      (t) => isRelevantExpense(t) && keyOf(t) === key && isSameMonth(new Date(t.date), nextMonth)
+    const monthActual = transactions.filter(
+      (t) => isRelevantExpense(t) && keyOf(t) === key && isSameMonth(new Date(t.date), month)
     );
-    if (nextMonthActual.length > 0) {
-      getBucket(source).general.confirmed += nextMonthActual.reduce((sum, t) => sum + t.amount, 0);
+    if (monthActual.length > 0) {
+      getBucket(source).general.confirmed += monthActual.reduce((sum, t) => sum + t.amount, 0);
       continue;
     }
 
     let matched: Transaction[] = [];
     for (let back = 0; back < MONTHLY_LOOKBACK_MONTHS; back++) {
-      const target = new Date(month.getFullYear(), month.getMonth() - back, 1);
+      const target = new Date(priorMonth.getFullYear(), priorMonth.getMonth() - back, 1);
       const inTarget = transactions.filter(
         (t) => isRelevantExpense(t) && keyOf(t) === key && isSameMonth(new Date(t.date), target)
       );
@@ -425,18 +431,18 @@ export function nextMonthBankDebitProjection(
     getBucket(source).general.estimated += matched.reduce((sum, t) => sum + t.amount, 0);
   }
 
-  const specificPlansNextMonth = specificMonthPlans.filter((p) => p.month === nextMonthParam);
-  for (const plan of specificPlansNextMonth) {
+  const specificPlansThisMonth = specificMonthPlans.filter((p) => p.month === monthParam);
+  for (const plan of specificPlansThisMonth) {
     const resolvedKey = resolveMerchantAliasKey(plan.merchantKey, merchantAliases);
     const source = bankFundingSourceFor(resolvedKey);
     if (!source) continue;
 
-    const nextMonthActual = transactions.filter(
-      (t) => isRelevantExpense(t) && keyOf(t) === resolvedKey && isSameMonth(new Date(t.date), nextMonth)
+    const monthActual = transactions.filter(
+      (t) => isRelevantExpense(t) && keyOf(t) === resolvedKey && isSameMonth(new Date(t.date), month)
     );
     const bucket = getBucket(source);
-    if (nextMonthActual.length > 0) {
-      bucket.general.confirmed += nextMonthActual.reduce((sum, t) => sum + t.amount, 0);
+    if (monthActual.length > 0) {
+      bucket.general.confirmed += monthActual.reduce((sum, t) => sum + t.amount, 0);
     } else {
       bucket.general.estimated += plan.amount;
     }
@@ -449,47 +455,38 @@ export function nextMonthBankDebitProjection(
   const unlinkedCreditCards: string[] = [];
   const creditCardSources = fundingSources.filter((f) => f.kind === "creditCard");
   for (const card of creditCardSources) {
-    const nextMonthRegularActual = transactions.filter(
-      (t) =>
-        isConfirmedCardExpense(t) &&
-        !t.isBonusPayment &&
-        t.sourceInstitutionID === card.id &&
-        isSameMonth(new Date(t.date), nextMonth)
-    );
-    let regularConfirmed = 0;
-    let regularEstimated = 0;
-    if (nextMonthRegularActual.length > 0) {
-      regularConfirmed = nextMonthRegularActual.reduce((sum, t) => sum + t.amount, 0);
-    } else {
-      regularEstimated = transactions
-        .filter(
-          (t) =>
-            isConfirmedCardExpense(t) &&
-            !t.isBonusPayment &&
-            t.sourceInstitutionID === card.id &&
-            isSameMonth(new Date(t.date), month)
-        )
-        .reduce((sum, t) => sum + t.amount, 0);
-    }
+    // 通常分: カード利用から引き落としまで1ヶ月かかるため、前月の確定済み利用額をそのまま採用する
+    const regularConfirmed = transactions
+      .filter(
+        (t) =>
+          isConfirmedCardExpense(t) &&
+          !t.isBonusPayment &&
+          t.sourceInstitutionID === card.id &&
+          isSameMonth(new Date(t.date), priorMonth)
+      )
+      .reduce((sum, t) => sum + t.amount, 0);
 
-    const nextMonthBonusActual = transactions.filter(
+    // ボーナス払い分: 対象月自体に実績があればそれを採用(毎月定常か否かを問わない)
+    const monthBonusActual = transactions.filter(
       (t) =>
         isConfirmedCardExpense(t) &&
         t.isBonusPayment &&
         t.sourceInstitutionID === card.id &&
-        isSameMonth(new Date(t.date), nextMonth)
+        isSameMonth(new Date(t.date), month)
     );
     let bonusConfirmed = 0;
     let bonusEstimated = 0;
-    if (nextMonthBonusActual.length > 0) {
-      bonusConfirmed = nextMonthBonusActual.reduce((sum, t) => sum + t.amount, 0);
+    if (monthBonusActual.length > 0) {
+      bonusConfirmed = monthBonusActual.reduce((sum, t) => sum + t.amount, 0);
     } else {
+      // 実績が無ければ、毎月定常と設定されているボーナス払いのみを対象に直近の実績をさかのぼる
       for (let back = 0; back < MONTHLY_LOOKBACK_MONTHS; back++) {
-        const target = new Date(month.getFullYear(), month.getMonth() - back, 1);
+        const target = new Date(priorMonth.getFullYear(), priorMonth.getMonth() - back, 1);
         const inTarget = transactions.filter(
           (t) =>
             isConfirmedCardExpense(t) &&
             t.isBonusPayment &&
+            isMonthlyRecurring(t) &&
             t.sourceInstitutionID === card.id &&
             isSameMonth(new Date(t.date), target)
         );
@@ -500,9 +497,7 @@ export function nextMonthBankDebitProjection(
       }
     }
 
-    if (regularConfirmed === 0 && regularEstimated === 0 && bonusConfirmed === 0 && bonusEstimated === 0) {
-      continue;
-    }
+    if (regularConfirmed === 0 && bonusConfirmed === 0 && bonusEstimated === 0) continue;
 
     const bankAccount = card.linkedBankAccountID
       ? fundingSources.find((f) => f.id === card.linkedBankAccountID && f.kind === "bankAccount")
@@ -514,7 +509,6 @@ export function nextMonthBankDebitProjection(
 
     const bucket = getBucket(bankAccount);
     bucket.general.confirmed += regularConfirmed;
-    bucket.general.estimated += regularEstimated;
     bucket.bonus.confirmed += bonusConfirmed;
     bucket.bonus.estimated += bonusEstimated;
   }

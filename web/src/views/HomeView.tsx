@@ -3,11 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "../lib/db";
 import { monthlySummary } from "../lib/budgetCalculator";
-import {
-  effectiveLastImportDate,
-  monthEndExpenseProjection,
-  nextMonthBankDebitProjection,
-} from "../lib/projectionCalculator";
+import { bankDebitProjection, effectiveLastImportDate, monthEndExpenseProjection } from "../lib/projectionCalculator";
 import {
   bonusActualAmount,
   bonusCategoryPlanTotal,
@@ -77,7 +73,7 @@ export default function HomeView() {
     importConfirmedAt,
     merchantAliases
   );
-  const nextMonthDebits = nextMonthBankDebitProjection(
+  const debitProjection = bankDebitProjection(
     month,
     transactions,
     recurringOverrides,
@@ -85,7 +81,6 @@ export default function HomeView() {
     merchantAliases,
     fundingSources
   );
-  const nextMonthLabel = formatYearMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1));
   const importDate = effectiveLastImportDate(transactions, importConfirmedAt);
 
   const currentBonusPeriod = findBonusPeriodForMonth(bonusPeriods, month.getMonth() + 1);
@@ -325,17 +320,17 @@ export default function HomeView() {
         </div>
       )}
 
-      {nextMonthDebits && (
+      {debitProjection && (
         <div className="section card">
-          <div className="section-title">翌月の引き落とし予想({nextMonthLabel})</div>
-          {nextMonthDebits.accounts.length === 0 ? (
+          <div className="section-title">引き落とし予想({formatYearMonth(month)})</div>
+          {debitProjection.accounts.length === 0 ? (
             <p className="muted">予想できる費用がありません</p>
           ) : (
             <>
               <p className="muted">
-                電気代等の毎月定常費用とクレジットカードの利用額を、引き落とし口座ごとに「一般」「ボーナス」に分けて見積もったものです。翌月分の実績が既にある場合はその実績を、無い場合は過去の実績から見積もった金額を表示します
+                電気代等の毎月定常費用とクレジットカードの利用額を、引き落とし口座ごとに「一般」「ボーナス」に分けて見積もったものです。すでに実績がある場合はその実績を、無い場合は過去の実績から見積もった金額を表示します
               </p>
-              {nextMonthDebits.accounts.map((bucket) => (
+              {debitProjection.accounts.map((bucket) => (
                 <div key={bucket.fundingSourceID} style={{ marginTop: 12 }}>
                   <strong>{bucket.fundingSourceName}</strong>
                   <div className="list" style={{ marginTop: 4 }}>
@@ -364,9 +359,9 @@ export default function HomeView() {
               ))}
             </>
           )}
-          {nextMonthDebits.unlinkedCreditCards.length > 0 && (
+          {debitProjection.unlinkedCreditCards.length > 0 && (
             <p className="muted" style={{ marginTop: 12 }}>
-              {nextMonthDebits.unlinkedCreditCards.join("、")}は引き落とし口座が未設定のため、この見積もりに含まれていません。
+              {debitProjection.unlinkedCreditCards.join("、")}は引き落とし口座が未設定のため、この見積もりに含まれていません。
               <Link to="/settings/sources">取り込み元管理</Link>で引き落とし口座を設定してください。
             </p>
           )}
