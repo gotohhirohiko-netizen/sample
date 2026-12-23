@@ -391,9 +391,32 @@ export default function HomeView() {
                 <span className="projection-pending">オレンジ字</span>
                 は過去の実績から見積もった金額です。金額をタップすると内訳を確認できます
               </p>
-              {debitProjection.accounts.map((bucket) => (
+              {debitProjection.accounts.map((bucket) => {
+                const creditCardConfirmed = bucket.creditCard.general.confirmed + bucket.creditCard.bonus.confirmed;
+                const debited =
+                  bucket.bankDirect.general.confirmed +
+                  bucket.bankDirect.bonus.confirmed +
+                  (debitMonthFullyElapsed ? creditCardConfirmed : 0);
+                const total =
+                  bucket.creditCard.general.confirmed +
+                  bucket.creditCard.general.estimated +
+                  bucket.creditCard.bonus.confirmed +
+                  bucket.creditCard.bonus.estimated +
+                  bucket.bankDirect.general.confirmed +
+                  bucket.bankDirect.general.estimated +
+                  bucket.bankDirect.bonus.confirmed +
+                  bucket.bankDirect.bonus.estimated;
+                const upcoming = total - debited;
+                return (
                 <div key={bucket.fundingSourceID} style={{ marginTop: 12 }}>
-                  <strong>{bucket.fundingSourceName}</strong>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+                    <strong>{bucket.fundingSourceName}</strong>
+                    <span className="muted" style={{ fontSize: "0.9em" }}>
+                      済み <span className="projection-debited">{formatYen(debited)}</span>
+                      {" / "}
+                      これから <span className="projection-posted">{formatYen(upcoming)}</span>
+                    </span>
+                  </div>
                   {!isCategoryEmpty(bucket.creditCard) && (
                     <>
                       <div className="muted" style={{ marginTop: 6 }}>
@@ -445,7 +468,8 @@ export default function HomeView() {
                     </>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </>
           )}
           {debitProjection.unlinkedCreditCards.length > 0 && (
