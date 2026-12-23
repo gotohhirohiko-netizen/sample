@@ -9,6 +9,7 @@ import { tryParseMarkdownTransactionTable } from "../lib/markdownTableParser";
 import { tryParsePayPayCardPdf } from "../lib/paypayCardPdfParser";
 import { tryParseRakutenCardPdf } from "../lib/rakutenCardPdfParser";
 import { tryParseRakutenCardCsv } from "../lib/rakutenCardCsvParser";
+import { tryParseSaisonCardCsv } from "../lib/saisonCardCsvParser";
 import { tryParseRakutenCardEnaviMobilePaste } from "../lib/rakutenCardEnaviMobilePasteParser";
 import { tryParsePayPayCardUsageCsv } from "../lib/paypayCardUsageCsvParser";
 import { tryParsePayPayTransactionCsv } from "../lib/paypayTransactionCsvParser";
@@ -129,7 +130,8 @@ export default function ExtractionPreviewView() {
             ? (tryParseRakutenCardCsv(state.file.data) ??
               tryParseRakutenCardEnaviMobilePaste(state.file.data) ??
               tryParsePayPayCardUsageCsv(state.file.data) ??
-              tryParsePayPayTransactionCsv(state.file.data))
+              tryParsePayPayTransactionCsv(state.file.data) ??
+              tryParseSaisonCardCsv(state.file.data))
             : null;
         const parsedMarkdown =
           !parsedCsv && !parsedCreditCardCsv && state.file.mimeType === "text/csv"
