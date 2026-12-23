@@ -3,7 +3,11 @@ import { Link, useNavigate } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "../lib/db";
 import { monthlySummary } from "../lib/budgetCalculator";
-import { effectiveLastImportDate, monthEndExpenseProjection } from "../lib/projectionCalculator";
+import {
+  effectiveLastImportDate,
+  monthEndExpenseProjection,
+  nextMonthBankDebitProjection,
+} from "../lib/projectionCalculator";
 import {
   bonusActualAmount,
   bonusCategoryPlanTotal,
@@ -11,7 +15,7 @@ import {
   bonusPeriodRange,
   findBonusPeriodForMonth,
 } from "../lib/bonusCalculator";
-import { formatYen, monthToParam } from "../lib/dateUtils";
+import { formatYearMonth, formatYen, monthToParam } from "../lib/dateUtils";
 import { loadLastBackupAt, loadLastImportConfirmedAt } from "../lib/keyStorage";
 import { buildBudgetShareText } from "../lib/shareSummary";
 import BudgetProgressBar from "../components/BudgetProgressBar";
@@ -45,6 +49,7 @@ export default function HomeView() {
   const specificMonthPlans = useLiveQuery(() => db.specificMonthPlans.toArray(), []);
   const budgetAdjustments = useLiveQuery(() => db.budgetAdjustments.toArray(), []);
   const merchantAliases = useLiveQuery(() => db.merchantAliases.toArray(), []);
+  const fundingSources = useLiveQuery(() => db.fundingSources.toArray(), []);
 
   if (
     !transactions ||
@@ -56,7 +61,8 @@ export default function HomeView() {
     !bonusCategoryPlans ||
     !specificMonthPlans ||
     !budgetAdjustments ||
-    !merchantAliases
+    !merchantAliases ||
+    !fundingSources
   ) {
     return <p className="muted">読み込み中...</p>;
   }
@@ -71,6 +77,15 @@ export default function HomeView() {
     importConfirmedAt,
     merchantAliases
   );
+  const nextMonthDebits = nextMonthBankDebitProjection(
+    month,
+    transactions,
+    recurringOverrides,
+    specificMonthPlans,
+    merchantAliases,
+    fundingSources
+  );
+  const nextMonthLabel = formatYearMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1));
   const importDate = effectiveLastImportDate(transactions, importConfirmedAt);
 
   const currentBonusPeriod = findBonusPeriodForMonth(bonusPeriods, month.getMonth() + 1);
@@ -307,6 +322,50 @@ export default function HomeView() {
               <span className="muted">›</span>
             </button>
           </div>
+        </div>
+      )}
+
+      {nextMonthDebits && (
+        <div className="section card">
+          <div className="section-title">翌月の引き落とし予想({nextMonthLabel})</div>
+          {nextMonthDebits.length === 0 ? (
+            <p className="muted">予想できる毎月定常費用がありません</p>
+          ) : (
+            <>
+              <p className="muted">
+                電気代等、銀行口座から直接引き落とされる毎月定常費用の過去実績から、来月分を口座ごとに見積もったものです
+              </p>
+              {nextMonthDebits.map((bucket) => (
+                <div key={bucket.fundingSourceID} style={{ marginTop: 12 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}>
+                    <strong>{bucket.fundingSourceName}</strong>
+                    <span className="amount">{formatYen(bucket.total)}</span>
+                  </div>
+                  <div className="list" style={{ marginTop: 4 }}>
+                    {bucket.breakdown.map((item) => (
+                      <div
+                        key={item.key}
+                        className="list-row"
+                        style={{ justifyContent: "space-between" }}
+                      >
+                        <span>
+                          {item.merchant}
+                          {item.expectedDate && (
+                            <span className="muted">
+                              {" "}
+                              ({new Date(item.expectedDate).getMonth() + 1}/
+                              {new Date(item.expectedDate).getDate()}頃)
+                            </span>
+                          )}
+                        </span>
+                        <span className="muted">{formatYen(item.amount)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </>
+          )}
         </div>
       )}
     </div>

@@ -1,4 +1,5 @@
 import type {
+  FundingSource,
   MerchantAlias,
   RecurringOverride,
   SpecificMonthPlan,
@@ -290,4 +291,144 @@ export function monthEndExpenseProjection(
     proportionalProjected,
     totalProjected: recurringProjected + proportionalProjected + specificProjected,
   };
+}
+
+/** 翌月の引き落とし予想の店名ごとの内訳 */
+export interface NextMonthDebitMerchantProjection {
+  merchant: string;
+  key: string;
+  amount: number;
+  /** 来月内の推定発生日("YYYY-MM-DD")。該当月定常費用(計画ベース)の場合はnull */
+  expectedDate: string | null;
+}
+
+/** 銀行口座(取り込み元)ごとの、翌月の引き落とし予想 */
+export interface NextMonthBankAccountDebitProjection {
+  fundingSourceID: string;
+  fundingSourceName: string;
+  breakdown: NextMonthDebitMerchantProjection[];
+  total: number;
+}
+
+/** 毎月定常費用について、来月分の金額を推定する際にさかのぼる最大月数 */
+const MONTHLY_LOOKBACK_MONTHS = 3;
+
+/**
+ * 来月、銀行口座(取り込み元の種別がbankAccount)から直接引き落とされると
+ * 見込まれる費用の合計を、口座ごとに計算する(要件: 電気代等の銀行口座
+ * 直接引き落としは当月にいきなり引き落とされるため、前月以前の履歴から
+ * 来月分を見越して、引き落とし用の口座にいくら入れておくべきか把握したい)。
+ *
+ * ・毎月定常費用(取引詳細画面で店名ごとに「毎月定常」と設定)は、直近で
+ *   実績がある月(今月に計上済みならそれ、無ければ先月以前に最大
+ *   MONTHLY_LOOKBACK_MONTHSヶ月さかのぼる)の金額をそのまま来月分の
+ *   予想額として採用する。発生日も、その月の発生日から来月の対応日を推定する
+ * ・該当月定常費用(SpecificMonthPlan)は、来月分の計画があればその金額を
+ *   そのまま合算する(未発生のため発生日は推定しない)
+ * ・いずれも、その店名の直近の取引の取り込み元がbankAccount種別の場合のみ
+ *   対象とする(クレジットカード払いの費用は対象外。クレジットカードの
+ *   翌月請求額は別の集計になるため、ここでは扱わない)
+ *
+ * 今月以外の月ではnullを返す(来月予想が意味を持たないため)。
+ */
+export function nextMonthBankDebitProjection(
+  month: Date,
+  transactions: Transaction[],
+  recurringOverrides: RecurringOverride[],
+  specificMonthPlans: SpecificMonthPlan[],
+  merchantAliases: MerchantAlias[],
+  fundingSources: FundingSource[]
+): NextMonthBankAccountDebitProjection[] | null {
+  const today = new Date();
+  if (!isSameMonth(month, today)) return null;
+
+  const nextMonth = new Date(month.getFullYear(), month.getMonth() + 1, 1);
+  const nextMonthDays = daysInMonth(nextMonth);
+  const nextMonthParam = monthToParam(nextMonth);
+
+  function keyOf(t: Transaction): string {
+    return resolveMerchantAliasKey(merchantMatchKey(t.merchant), merchantAliases);
+  }
+
+  function isRelevantExpense(t: Transaction): boolean {
+    return t.type === "expense" && !t.excludedFromBudget && !t.isBonusPayment;
+  }
+
+  function displayNameForKey(key: string): string {
+    const match = transactions
+      .filter((t) => keyOf(t) === key)
+      .sort((a, b) => b.date.localeCompare(a.date))[0];
+    return match?.merchant ?? key;
+  }
+
+  /** その店名キーが銀行口座引き落としとみなせる場合、対応する取り込み元を返す */
+  function bankFundingSourceFor(key: string): FundingSource | undefined {
+    const latest = transactions
+      .filter((t) => isRelevantExpense(t) && keyOf(t) === key)
+      .sort((a, b) => b.date.localeCompare(a.date))[0];
+    if (!latest) return undefined;
+    const source = fundingSources.find((f) => f.id === latest.sourceInstitutionID);
+    return source?.kind === "bankAccount" ? source : undefined;
+  }
+
+  const buckets = new Map<string, NextMonthBankAccountDebitProjection>();
+  function addToBucket(source: FundingSource, item: NextMonthDebitMerchantProjection) {
+    let bucket = buckets.get(source.id);
+    if (!bucket) {
+      bucket = { fundingSourceID: source.id, fundingSourceName: source.displayName, breakdown: [], total: 0 };
+      buckets.set(source.id, bucket);
+    }
+    bucket.breakdown.push(item);
+    bucket.total += item.amount;
+  }
+
+  const monthlyKeys = new Set(
+    transactions
+      .filter((t) => isRelevantExpense(t))
+      .filter((t) => resolveRecurringType(t.merchant, recurringOverrides, merchantAliases) === "monthly")
+      .map((t) => keyOf(t))
+  );
+
+  for (const key of monthlyKeys) {
+    const source = bankFundingSourceFor(key);
+    if (!source) continue;
+
+    let matched: Transaction[] = [];
+    for (let back = 0; back < MONTHLY_LOOKBACK_MONTHS; back++) {
+      const target = new Date(month.getFullYear(), month.getMonth() - back, 1);
+      const inTarget = transactions.filter(
+        (t) => isRelevantExpense(t) && keyOf(t) === key && isSameMonth(new Date(t.date), target)
+      );
+      if (inTarget.length > 0) {
+        matched = inTarget;
+        break;
+      }
+    }
+    if (matched.length === 0) continue;
+
+    const amount = matched.reduce((sum, t) => sum + t.amount, 0);
+    const latest = [...matched].sort((a, b) => b.date.localeCompare(a.date))[0];
+    const day = Math.min(new Date(latest.date).getDate(), nextMonthDays);
+    const expectedDate = `${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+
+    addToBucket(source, { merchant: displayNameForKey(key), key, amount, expectedDate });
+  }
+
+  const specificPlansNextMonth = specificMonthPlans.filter((p) => p.month === nextMonthParam);
+  for (const plan of specificPlansNextMonth) {
+    const resolvedKey = resolveMerchantAliasKey(plan.merchantKey, merchantAliases);
+    const source = bankFundingSourceFor(resolvedKey);
+    if (!source) continue;
+
+    addToBucket(source, {
+      merchant: displayNameForKey(resolvedKey),
+      key: resolvedKey,
+      amount: plan.amount,
+      expectedDate: null,
+    });
+  }
+
+  return Array.from(buckets.values())
+    .map((b) => ({ ...b, breakdown: [...b.breakdown].sort((a, b2) => b2.amount - a.amount) }))
+    .sort((a, b) => b.total - a.total);
 }
