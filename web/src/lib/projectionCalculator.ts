@@ -1,5 +1,6 @@
 import type {
   FundingSource,
+  InternalTransferMerchant,
   MerchantAlias,
   RecurringOverride,
   SpecificMonthPlan,
@@ -7,6 +8,7 @@ import type {
 } from "../types/models";
 import { merchantMatchKey, resolveMerchantAliasKey } from "./categoryResolver";
 import { daysInMonth, isSameMonth, monthToParam } from "./dateUtils";
+import { isInternalTransferMerchant } from "./internalTransferResolver";
 import { resolveRecurringType } from "./recurringResolver";
 
 /** 毎月定常費用の店名ごとの内訳。thisMonthActualが0の場合はまだ実績が計上されていない(先月実績を予想として採用) */
@@ -352,7 +354,10 @@ export interface DebitProjectionResult {
  * isBonusPaymentフラグで判定し、銀行口座直接引き落とし・クレジットカード
  * のどちらにも共通して適用する。excludedFromBudget(予算実績の集計からは
  * 除外する設定)は、実際の口座引き落とし・カード請求額には影響しないため、
- * この予想では除外せずそのまま計上する。
+ * この予想では除外せずそのまま計上する。ただし、internalTransferMerchants
+ * (重複・口座間移動として設定した店名。例: クレジットカードの引き落とし、
+ * メイン・サブ口座間の資金移動)は、他の取引と重複する・実質的な支出では
+ * ないため、ここでも除外する。
  *
  * 銀行口座直接引き落とし(bankDirect)/クレジットカード経由(creditCard)で
  * まず分け、それぞれの内訳として一般/ボーナスに分ける。
@@ -392,7 +397,8 @@ export function bankDebitProjection(
   recurringOverrides: RecurringOverride[],
   specificMonthPlans: SpecificMonthPlan[],
   merchantAliases: MerchantAlias[],
-  fundingSources: FundingSource[]
+  fundingSources: FundingSource[],
+  internalTransferMerchants: InternalTransferMerchant[] = []
 ): DebitProjectionResult {
   const priorMonth = new Date(month.getFullYear(), month.getMonth() - 1, 1);
   const monthParam = monthToParam(month);
@@ -402,9 +408,15 @@ export function bankDebitProjection(
   }
 
   // excludedFromBudgetは予算実績の集計から除外する設定だが、実際に口座から
-  // 引き落とされる金額には影響しないため、ここでは除外しない
+  // 引き落とされる金額には影響しないため、ここでは除外しない。一方、重複・
+  // 口座間移動として設定した店名(クレジットカードの引き落とし等、他の取引と
+  // 重複する取引)は、二重計上を避けるためここでも除外する
   function isRelevantExpense(t: Transaction): boolean {
-    return t.type === "expense" && !t.isBonusPayment;
+    return (
+      t.type === "expense" &&
+      !t.isBonusPayment &&
+      !isInternalTransferMerchant(t.merchant, internalTransferMerchants, merchantAliases)
+    );
   }
 
   function isMonthlyRecurring(t: Transaction): boolean {
@@ -507,7 +519,11 @@ export function bankDebitProjection(
   // ボーナス払い指定の銀行口座直接引き落とし(クレジットカード経由ではないもの)。
   // isRelevantExpenseはボーナス払いを除外しているため、ここでは別途ボーナス払いのみを対象にする
   function isRelevantBonusExpense(t: Transaction): boolean {
-    return t.type === "expense" && t.isBonusPayment;
+    return (
+      t.type === "expense" &&
+      t.isBonusPayment &&
+      !isInternalTransferMerchant(t.merchant, internalTransferMerchants, merchantAliases)
+    );
   }
 
   /** その店名キーのボーナス払いが銀行口座引き落としとみなせる場合、対応する取り込み元を返す */
@@ -594,7 +610,10 @@ export function bankDebitProjection(
   // excludedFromBudgetは予算実績の集計から除外する設定だが、カード請求額には
   // そのまま計上されるため、ここでは除外しない
   function isConfirmedCardExpense(t: Transaction): boolean {
-    return t.type === "expense";
+    return (
+      t.type === "expense" &&
+      !isInternalTransferMerchant(t.merchant, internalTransferMerchants, merchantAliases)
+    );
   }
 
   const unlinkedCreditCards: string[] = [];

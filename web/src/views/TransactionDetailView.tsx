@@ -13,6 +13,7 @@ import {
   isEligibleForMonthlyRecurring,
   resolveRecurringType,
 } from "../lib/recurringResolver";
+import { isInternalTransferMerchant } from "../lib/internalTransferResolver";
 import { formatYen } from "../lib/dateUtils";
 import { computeSplitShare } from "../lib/splitBillCalculator";
 import type { RecurringOverrideType, Transaction } from "../types/models";
@@ -36,6 +37,7 @@ export default function TransactionDetailView() {
     []
   );
   const merchantAliases = useLiveQuery(() => db.merchantAliases.toArray(), []);
+  const internalTransferMerchants = useLiveQuery(() => db.internalTransferMerchants.toArray(), []);
 
   const [merchant, setMerchant] = useState<string | null>(null);
   const [amount, setAmount] = useState<string | null>(null);
@@ -58,7 +60,8 @@ export default function TransactionDetailView() {
     !recurringOverrides ||
     !ambiguousFlags ||
     !exclusionAmbiguousFlags ||
-    !merchantAliases
+    !merchantAliases ||
+    !internalTransferMerchants
   ) {
     return <p className="muted">読み込み中...</p>;
   }
@@ -68,6 +71,11 @@ export default function TransactionDetailView() {
   const recurringType = resolveRecurringType(transaction.merchant, recurringOverrides, merchantAliases);
   const merchantKey = merchantMatchKey(transaction.merchant);
   const monthlyEligible = isEligibleForMonthlyRecurring(transaction.merchant, allTransactions);
+  const isInternalTransfer = isInternalTransferMerchant(
+    transaction.merchant,
+    internalTransferMerchants,
+    merchantAliases
+  );
 
   const currentSubcategory = subcategories.find((s) => s.id === transaction.subcategoryID);
   const currentMajorCategory = currentSubcategory
@@ -234,6 +242,22 @@ export default function TransactionDetailView() {
     );
     setExclusionAppliedCount(sameMerchantTx.length);
     setTimeout(() => setExclusionAppliedCount(null), 3000);
+  }
+
+  async function handleInternalTransferChange(checked: boolean) {
+    if (!transaction) return;
+    const existing = await db.internalTransferMerchants.where("merchantKey").equals(merchantKey).first();
+    if (checked) {
+      if (!existing) {
+        await db.internalTransferMerchants.add({
+          id: crypto.randomUUID(),
+          merchantKey,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    } else if (existing) {
+      await db.internalTransferMerchants.delete(existing.id);
+    }
   }
 
   async function handleTypeChange(nextType: Transaction["type"]) {
@@ -498,6 +522,23 @@ export default function TransactionDetailView() {
           設定できます(例: 同じ店でも買う物によって家計対象外にしたい場合とそうでない場合がある店)。
         </p>
       </div>
+
+      {transaction.excludedFromBudget && (
+        <div className="form-row">
+          <label className="filter-row">
+            <input
+              type="checkbox"
+              checked={isInternalTransfer}
+              onChange={(e) => handleInternalTransferChange(e.target.checked)}
+            />
+            重複・口座間移動(ホーム画面の「実績に含めない費用」一覧や引き落とし予想から除外)
+          </label>
+          <p className="muted">
+            クレジットカードの引き落としやメイン・サブ口座間の資金移動など、他の取引とすでに重複している・
+            家計上の実質的な支出ではない店名はONにしてください。この店名の他の取引にも自動的に反映されます。
+          </p>
+        </div>
+      )}
 
       {isExpense && (
         <div className="form-row">

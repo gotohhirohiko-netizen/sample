@@ -18,11 +18,13 @@ import {
   bonusPeriodRange,
   findBonusPeriodForMonth,
 } from "../lib/bonusCalculator";
-import { formatYearMonth, formatYen, monthToParam, startOfMonth } from "../lib/dateUtils";
+import { formatYearMonth, formatYen, isSameMonth, monthToParam, startOfMonth } from "../lib/dateUtils";
+import { isInternalTransferMerchant } from "../lib/internalTransferResolver";
 import { loadLastBackupAt, loadLastImportConfirmedAt } from "../lib/keyStorage";
 import { buildBudgetShareText } from "../lib/shareSummary";
 import BudgetProgressBar from "../components/BudgetProgressBar";
 import MonthPicker from "../components/MonthPicker";
+import TransactionRow from "../components/TransactionRow";
 
 const BACKUP_REMINDER_DAYS = 7;
 
@@ -54,6 +56,7 @@ export default function HomeView() {
   const budgetAdjustments = useLiveQuery(() => db.budgetAdjustments.toArray(), []);
   const merchantAliases = useLiveQuery(() => db.merchantAliases.toArray(), []);
   const fundingSources = useLiveQuery(() => db.fundingSources.toArray(), []);
+  const internalTransferMerchants = useLiveQuery(() => db.internalTransferMerchants.toArray(), []);
 
   if (
     !transactions ||
@@ -66,7 +69,8 @@ export default function HomeView() {
     !specificMonthPlans ||
     !budgetAdjustments ||
     !merchantAliases ||
-    !fundingSources
+    !fundingSources ||
+    !internalTransferMerchants
   ) {
     return <p className="muted">読み込み中...</p>;
   }
@@ -87,10 +91,23 @@ export default function HomeView() {
     recurringOverrides,
     specificMonthPlans,
     merchantAliases,
-    fundingSources
+    fundingSources,
+    internalTransferMerchants
   );
   const importDate = effectiveLastImportDate(transactions, importConfirmedAt);
   const debitMonthFullyElapsed = month.getTime() < startOfMonth(new Date()).getTime();
+
+  const excludedTx = transactions
+    .filter(
+      (t) =>
+        isSameMonth(new Date(t.date), month) &&
+        t.excludedFromBudget &&
+        !isInternalTransferMerchant(t.merchant, internalTransferMerchants, merchantAliases)
+    )
+    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  const excludedTotal = excludedTx
+    .filter((t) => t.type === "expense")
+    .reduce((sum, t) => sum + t.amount, 0);
 
   const currentBonusPeriod = findBonusPeriodForMonth(bonusPeriods, month.getMonth() + 1);
   const bonusSummary = currentBonusPeriod
@@ -278,6 +295,25 @@ export default function HomeView() {
           </button>
         </div>
       </div>
+
+      {excludedTx.length > 0 && (
+        <div className="section card">
+          <div style={{ display: "flex", justifyContent: "space-between" }}>
+            <strong>実績に含めない費用</strong>
+            <span className="amount">{formatYen(excludedTotal)}</span>
+          </div>
+          <p className="muted">
+            予算実績・月次サマリーの集計からは除外していますが、実際に口座から引き落とされる・
+            カードに請求される金額には含まれます。クレジットカードの引き落としや口座間の資金移動など、
+            重複・無駄な項目は取引詳細画面から「重複・口座間移動」に設定すると、この一覧から除外できます
+          </p>
+          <div className="list">
+            {excludedTx.map((t) => (
+              <TransactionRow key={t.id} transaction={t} fundingSources={fundingSources} />
+            ))}
+          </div>
+        </div>
+      )}
 
       {bonusSummary && (
         <div className="section card">

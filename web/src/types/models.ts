@@ -200,6 +200,18 @@ export interface RecurringOverride {
 }
 
 /**
+ * 「重複・口座間移動」として設定した店名一覧(クレジットカードの引き落としや
+ * メイン・サブ口座間の資金移動等、他の取引と重複する・家計上の実質的な
+ * 支出ではない取引)。ホーム画面の「実績に含めない費用」一覧や引き落とし
+ * 予想の集計から除外する目的で使う(家計に含めない設定とは独立して管理する)。
+ */
+export interface InternalTransferMerchant {
+  id: string;
+  merchantKey: string; // 店名の類似判定キー(lib/categoryResolver#merchantMatchKey)
+  updatedAt: string; // ISO日時文字列
+}
+
+/**
  * 該当月定常(RecurringType="specific")の店名について、発生が見込まれる
  * 対象月と金額を個別に登録する(要件定義書関連の追加機能)。取引詳細画面から
  * 店名ごとに追加・編集する。金額は過去実績を初期値として編集できる。

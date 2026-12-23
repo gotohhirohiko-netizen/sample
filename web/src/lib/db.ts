@@ -6,6 +6,7 @@ import type {
   BudgetAdjustment,
   CategoryBudgetSetting,
   FundingSource,
+  InternalTransferMerchant,
   MajorCategory,
   MerchantAlias,
   MerchantAmbiguousFlag,
@@ -47,6 +48,7 @@ export class KakeiboDB extends Dexie {
   budgetAdjustments!: EntityTable<BudgetAdjustment, "id">;
   specificMonthPlans!: EntityTable<SpecificMonthPlan, "id">;
   merchantAliases!: EntityTable<MerchantAlias, "id">;
+  internalTransferMerchants!: EntityTable<InternalTransferMerchant, "id">;
   settings!: EntityTable<KeyValueEntry, "key">;
 
   constructor() {
@@ -370,6 +372,26 @@ export class KakeiboDB extends Dexie {
             }
           });
       });
+    this.version(19).stores({
+      transactions: "id, date, type, subcategoryID, sourceInstitutionID",
+      fundingSources: "id, displayOrder",
+      majorCategories: "id, displayOrder",
+      subcategories: "id, majorCategoryID",
+      categoryBudgetSettings: "id, majorCategoryID, effectiveFrom",
+      merchantCategoryMappings: "id, merchantKey",
+      merchantExclusions: "id, merchantKey",
+      merchantAmbiguousFlags: "id, merchantKey",
+      merchantExclusionAmbiguousFlags: "id, merchantKey",
+      bonusPeriods: "id, displayOrder",
+      recurringOverrides: "id, merchantKey",
+      bonusCategoryPlans: "id, bonusPeriodID, year, majorCategoryID, subcategoryID",
+      bonusIncomeSchedules: "id, fundingSourceID",
+      budgetAdjustments: "id, month",
+      specificMonthPlans: "id, merchantKey, month",
+      merchantAliases: "id, aliasKey, canonicalKey",
+      internalTransferMerchants: "id, merchantKey",
+      settings: "key",
+    });
   }
 }
 
