@@ -447,6 +447,10 @@ textarea {
   color: var(--pending);
 }
 
+.projection-debited {
+  color: var(--muted);
+}
+
 .bottom-nav {
   display: flex;
   border-top: 1px solid var(--border);
