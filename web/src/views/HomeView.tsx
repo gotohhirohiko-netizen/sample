@@ -86,8 +86,9 @@ export default function HomeView() {
     importConfirmedAt,
     merchantAliases
   );
+  const debitTargetMonth = new Date(month.getFullYear(), month.getMonth() + 1, 1);
   const debitProjection = bankDebitProjection(
-    month,
+    debitTargetMonth,
     transactions,
     recurringOverrides,
     specificMonthPlans,
@@ -96,7 +97,7 @@ export default function HomeView() {
     internalTransferMerchants
   );
   const importDate = effectiveLastImportDate(transactions, importConfirmedAt);
-  const debitMonthFullyElapsed = month.getTime() < startOfMonth(new Date()).getTime();
+  const debitMonthFullyElapsed = debitTargetMonth.getTime() < startOfMonth(new Date()).getTime();
 
   const excludedTx = transactions
     .filter(
@@ -377,7 +378,7 @@ export default function HomeView() {
 
       {debitProjection && (
         <div className="section card">
-          <div className="section-title">引き落とし予想({formatYearMonth(month)})</div>
+          <div className="section-title">引き落とし予想({formatYearMonth(debitTargetMonth)})</div>
           {debitProjection.accounts.length === 0 ? (
             <p className="muted">予想できる費用がありません</p>
           ) : (
