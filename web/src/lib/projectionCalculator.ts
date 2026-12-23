@@ -310,8 +310,12 @@ export interface BankAccountDebitProjection {
   bonus: AmountBreakdown;
 }
 
-/** 毎月定常費用・ボーナス払いについて、金額を推定する際にさかのぼる最大月数 */
+/** 毎月定常費用について、金額を推定する際にさかのぼる最大月数 */
 const MONTHLY_LOOKBACK_MONTHS = 3;
+
+/** 毎月定常のボーナス払いについて、金額を推定する際にさかのぼる最大月数。
+ * ボーナス払いは半年に1回程度の周期になりがちなため、毎月定常費用より長めにする */
+const BONUS_LOOKBACK_MONTHS = 7;
 
 export interface DebitProjectionResult {
   accounts: BankAccountDebitProjection[];
@@ -328,26 +332,35 @@ export interface DebitProjectionResult {
  * うちすでに実績が計上済みの分はconfirmed、まだ計上されていない分は
  * 見込みとしてestimatedに分類する。
  *
- * ・毎月定常費用(取引詳細画面で店名ごとに「毎月定常」と設定)は、month
- *   自体にすでに実績があればその金額をconfirmedとして採用する。実績が
- *   無ければ、monthの前月から最大MONTHLY_LOOKBACK_MONTHSヶ月さかのぼって
- *   直近の実績をestimatedとして採用する
+ * 一般(ボーナス払いでない)/ボーナス(ボーナス払い指定)の振り分けは
+ * isBonusPaymentフラグで判定し、銀行口座直接引き落とし・クレジットカード
+ * のどちらにも共通して適用する。
+ *
+ * ・毎月定常費用(取引詳細画面で店名ごとに「毎月定常」と設定、ボーナス払い
+ *   でないもの)は、month自体にすでに実績があればその金額をconfirmed
+ *   として採用する。実績が無ければ、monthの前月から最大
+ *   MONTHLY_LOOKBACK_MONTHSヶ月さかのぼって直近の実績をestimatedとして
+ *   採用し、generalに合算する
  * ・該当月定常費用(SpecificMonthPlan)も同様に、month自体の実績があれば
- *   confirmed、無ければ計画金額をestimatedとして採用する
- * ・いずれも、その店名の直近の取引の取り込み元がbankAccount種別の場合のみ
- *   対象とし、generalに合算する
- * ・クレジットカードの通常利用分は、カードの利用から引き落としまで1ヶ月
- *   かかるため、前月の確定済み利用額をconfirmedとしてそのまま採用し、
+ *   confirmed、無ければ計画金額をestimatedとして採用し、generalに合算する
+ * ・銀行口座直接引き落としのボーナス払い指定分(店名ごとに「毎月定常」と
+ *   設定されているもの)は、店名ごとに個別に判定する(他の店名の実績の
+ *   有無に影響されないようにするため)。month自体に実績があればconfirmed、
+ *   無ければボーナス払いは半年に1回程度の周期になりがちなことを踏まえ、
+ *   monthの前月から最大BONUS_LOOKBACK_MONTHSヶ月さかのぼった直近の実績を
+ *   estimatedとして採用し、bonusに合算する。「毎月定常」でない単発の
+ *   ボーナス払い銀行引き落としは、month自体に実績がある場合のみconfirmed
+ *   として反映し、見込みには含めない
+ * ・銀行口座直接引き落とし(一般・ボーナスとも)は、その店名の直近の取引の
+ *   取り込み元がbankAccount種別の場合のみ対象とする
+ * ・クレジットカードの通常利用分(一般)は、カードの利用から引き落としまで
+ *   1ヶ月かかるため、前月の確定済み利用額をconfirmedとしてそのまま採用し、
  *   カードごとに設定した引き落とし口座(FundingSource.linkedBankAccountID)の
  *   generalに合算する
- * ・クレジットカードのボーナス払い指定分は、店名ごとに個別に判定する
- *   (他の店名の実績の有無に影響されないようにするため)。「毎月定常」と
- *   設定されている店名は、month自体に実績があればconfirmed、無ければ
- *   ボーナス払いは半年に1回程度の周期になりがちなことを踏まえ、monthの
- *   前月から最大BONUS_LOOKBACK_MONTHSヶ月さかのぼった直近の実績を
- *   estimatedとして採用する。「毎月定常」でない単発のボーナス払いは、
- *   month自体に実績がある場合のみconfirmedとして反映し、見込みには
- *   含めない
+ * ・クレジットカードのボーナス払い指定分も、店名ごとに個別に判定し、
+ *   銀行口座直接引き落としのボーナス払いと同様のロジック(月自体の実績を
+ *   優先、無ければ毎月定常のみ最大BONUS_LOOKBACK_MONTHSヶ月さかのぼる)で
+ *   bonusに合算する
  * ・引き落とし口座が未設定のカードは集計できないため、unlinkedCreditCards
  *   で未設定であることを呼び出し元に伝える
  */
@@ -433,6 +446,64 @@ export function bankDebitProjection(
     getBucket(source).general.estimated += matched.reduce((sum, t) => sum + t.amount, 0);
   }
 
+  // ボーナス払い指定の銀行口座直接引き落とし(クレジットカード経由ではないもの)。
+  // isRelevantExpenseはボーナス払いを除外しているため、ここでは別途ボーナス払いのみを対象にする
+  function isRelevantBonusExpense(t: Transaction): boolean {
+    return t.type === "expense" && !t.excludedFromBudget && t.isBonusPayment;
+  }
+
+  /** その店名キーのボーナス払いが銀行口座引き落としとみなせる場合、対応する取り込み元を返す */
+  function bankFundingSourceForBonus(key: string): FundingSource | undefined {
+    const latest = transactions
+      .filter((t) => isRelevantBonusExpense(t) && keyOf(t) === key)
+      .sort((a, b) => b.date.localeCompare(a.date))[0];
+    if (!latest) return undefined;
+    const source = fundingSources.find((f) => f.id === latest.sourceInstitutionID);
+    return source?.kind === "bankAccount" ? source : undefined;
+  }
+
+  const bonusMonthlyKeys = new Set(
+    transactions
+      .filter((t) => isRelevantBonusExpense(t))
+      .filter((t) => isMonthlyRecurring(t))
+      .map((t) => keyOf(t))
+  );
+
+  for (const key of bonusMonthlyKeys) {
+    const source = bankFundingSourceForBonus(key);
+    if (!source) continue;
+
+    const monthActual = transactions.filter(
+      (t) => isRelevantBonusExpense(t) && keyOf(t) === key && isSameMonth(new Date(t.date), month)
+    );
+    if (monthActual.length > 0) {
+      getBucket(source).bonus.confirmed += monthActual.reduce((sum, t) => sum + t.amount, 0);
+      continue;
+    }
+
+    let matched: Transaction[] = [];
+    for (let back = 0; back < BONUS_LOOKBACK_MONTHS; back++) {
+      const target = new Date(priorMonth.getFullYear(), priorMonth.getMonth() - back, 1);
+      const inTarget = transactions.filter(
+        (t) => isRelevantBonusExpense(t) && keyOf(t) === key && isSameMonth(new Date(t.date), target)
+      );
+      if (inTarget.length > 0) {
+        matched = inTarget;
+        break;
+      }
+    }
+    if (matched.length === 0) continue;
+    getBucket(source).bonus.estimated += matched.reduce((sum, t) => sum + t.amount, 0);
+  }
+
+  // 毎月定常でない単発のボーナス払い銀行引き落としは、対象月自体の実績のみ反映する(見込みには含めない)
+  for (const t of transactions) {
+    if (!isRelevantBonusExpense(t) || isMonthlyRecurring(t) || !isSameMonth(new Date(t.date), month)) continue;
+    const source = fundingSources.find((f) => f.id === t.sourceInstitutionID);
+    if (source?.kind !== "bankAccount") continue;
+    getBucket(source).bonus.confirmed += t.amount;
+  }
+
   const specificPlansThisMonth = specificMonthPlans.filter((p) => p.month === monthParam);
   for (const plan of specificPlansThisMonth) {
     const resolvedKey = resolveMerchantAliasKey(plan.merchantKey, merchantAliases);
@@ -453,10 +524,6 @@ export function bankDebitProjection(
   function isConfirmedCardExpense(t: Transaction): boolean {
     return t.type === "expense" && !t.excludedFromBudget;
   }
-
-  // ボーナス払いは半年に1回程度の周期になりがちなため、毎月定常費用より
-  // 長めにさかのぼって直近の実績を探す
-  const BONUS_LOOKBACK_MONTHS = 7;
 
   const unlinkedCreditCards: string[] = [];
   const creditCardSources = fundingSources.filter((f) => f.kind === "creditCard");
