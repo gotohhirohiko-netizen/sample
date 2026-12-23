@@ -205,33 +205,7 @@ export default function ProjectionBreakdownView() {
             <span>実績・前日分まで({formatYen(projection.proportionalActual)})</span>
             <span className="muted">{showProportionalList ? "▴" : "▾"}</span>
           </button>
-          <button
-            type="button"
-            className="list-row"
-            onClick={() => setShowProportionalBreakdown((v) => !v)}
-          >
-            <span>月末までの延伸予想</span>
-            <span className="muted">
-              {formatYen(projection.proportionalProjected)} {showProportionalBreakdown ? "▴" : "▾"}
-            </span>
-          </button>
         </div>
-        {showProportionalBreakdown && (
-          <div className="list" style={{ marginTop: 8 }}>
-            {projection.proportionalBreakdown.length > 0 ? (
-              projection.proportionalBreakdown.map((c) => (
-                <div key={c.majorCategoryID ?? ""} className="list-row">
-                  <span>{c.majorCategoryName}</span>
-                  <span className="muted">
-                    {formatYen(c.projected)}(実績 {formatYen(c.actual)})
-                  </span>
-                </div>
-              ))
-            ) : (
-              <p className="muted">該当する取引はありません</p>
-            )}
-          </div>
-        )}
         {showProportionalList && (
           <div className="list" style={{ marginTop: 8 }}>
             {projection.proportionalTransactions.length > 0 ? (
@@ -246,6 +220,39 @@ export default function ProjectionBreakdownView() {
             ) : (
               <p className="muted">該当する取引はありません</p>
             )}
+          </div>
+        )}
+        <div className="list" style={{ marginTop: 8 }}>
+          <button
+            type="button"
+            className="list-row"
+            onClick={() => setShowProportionalBreakdown((v) => !v)}
+          >
+            <span>月末までの延伸予想</span>
+            <span className="muted">
+              {formatYen(projection.proportionalProjected)} {showProportionalBreakdown ? "▴" : "▾"}
+            </span>
+          </button>
+        </div>
+        {showProportionalBreakdown && (
+          <div style={{ marginTop: 8 }}>
+            <p className="muted">
+              同じカテゴリでも、毎月定常・該当月定常に設定した店名の支出はそれぞれ別のセクションで計上されるため、ここには含まれません
+            </p>
+            <div className="list" style={{ marginTop: 8 }}>
+              {projection.proportionalBreakdown.length > 0 ? (
+                projection.proportionalBreakdown.map((c) => (
+                  <div key={c.majorCategoryID ?? ""} className="list-row">
+                    <span>{c.majorCategoryName}</span>
+                    <span className="muted">
+                      {formatYen(c.projected)}(実績・前日分まで {formatYen(c.actual)})
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <p className="muted">該当する取引はありません</p>
+              )}
+            </div>
           </div>
         )}
       </div>
