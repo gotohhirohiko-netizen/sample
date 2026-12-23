@@ -77,15 +77,18 @@ export default function HomeView() {
     importConfirmedAt,
     merchantAliases
   );
+  // 翌月の引き落とし予想は、ホーム画面で表示中の月(month)ではなく常に実際の
+  // 現在月を基準にする(過去月・未来月を見ているときもカードが消えないように)
+  const today = new Date();
   const nextMonthDebits = nextMonthBankDebitProjection(
-    month,
+    today,
     transactions,
     recurringOverrides,
     specificMonthPlans,
     merchantAliases,
     fundingSources
   );
-  const nextMonthLabel = formatYearMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1));
+  const nextMonthLabel = formatYearMonth(new Date(today.getFullYear(), today.getMonth() + 1, 1));
   const importDate = effectiveLastImportDate(transactions, importConfirmedAt);
 
   const currentBonusPeriod = findBonusPeriodForMonth(bonusPeriods, month.getMonth() + 1);
