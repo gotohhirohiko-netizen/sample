@@ -334,10 +334,11 @@ export interface NextMonthDebitProjectionResult {
  * ・いずれも、その店名の直近の取引の取り込み元がbankAccount種別の場合のみ
  *   対象とする
  * ・クレジットカードは、今月の利用額(確定済みの実績のみ。月末までの延伸予想は
- *   不確実なため行わない)がそのまま翌月の引き落としになるため、カードごとに
- *   設定した引き落とし口座(FundingSource.linkedBankAccountID)の内訳として
- *   合算する。引き落とし口座が未設定のカードは集計できないため、
- *   unlinkedCreditCardsで未設定であることを呼び出し元に伝える
+ *   不確実なため行わない。ボーナス払い指定分も含めてそのまま合算する)が
+ *   そのまま翌月の引き落としになるため、カードごとに設定した引き落とし口座
+ *   (FundingSource.linkedBankAccountID)の内訳として合算する。引き落とし口座が
+ *   未設定のカードは集計できないため、unlinkedCreditCardsで未設定であることを
+ *   呼び出し元に伝える
  *
  * 今月以外の月ではnullを返す(来月予想が意味を持たないため)。
  */
@@ -438,13 +439,22 @@ export function nextMonthBankDebitProjection(
     });
   }
 
+  // クレジットカードの確定額は、ボーナス払い指定分も含めて今月分をそのまま合算する
+  // (ボーナス払いは別のボーナス決済月にまとめて引き落とされるカードもあるが、
+  // ここでは単純化し、毎月その月のボーナス払い指定分をそのまま翌月分として扱う)
+  function isConfirmedCardExpense(t: Transaction): boolean {
+    return t.type === "expense" && !t.excludedFromBudget;
+  }
+
   const unlinkedCreditCards: string[] = [];
   const creditCardSources = fundingSources.filter((f) => f.kind === "creditCard");
   for (const card of creditCardSources) {
     const confirmedAmount = transactions
       .filter(
         (t) =>
-          isRelevantExpense(t) && t.sourceInstitutionID === card.id && isSameMonth(new Date(t.date), month)
+          isConfirmedCardExpense(t) &&
+          t.sourceInstitutionID === card.id &&
+          isSameMonth(new Date(t.date), month)
       )
       .reduce((sum, t) => sum + t.amount, 0);
     if (confirmedAmount === 0) continue;
