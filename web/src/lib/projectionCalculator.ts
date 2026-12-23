@@ -340,12 +340,14 @@ export interface DebitProjectionResult {
  *   かかるため、前月の確定済み利用額をconfirmedとしてそのまま採用し、
  *   カードごとに設定した引き落とし口座(FundingSource.linkedBankAccountID)の
  *   generalに合算する
- * ・クレジットカードのボーナス払い指定分は、month自体にすでに実績が
- *   あればconfirmed(ボーナス払いか否かに関わらずmonthの実績全額)として
- *   採用する。実績が無ければ、店名ごとに「毎月定常」と設定されている
- *   ボーナス払いのみを対象に、monthの前月から最大MONTHLY_LOOKBACK_MONTHS
- *   ヶ月さかのぼった直近の実績をestimatedとして採用する(毎月定常でない
- *   単発のボーナス払いは、実績が無い限り見込みに含めない)
+ * ・クレジットカードのボーナス払い指定分は、店名ごとに個別に判定する
+ *   (他の店名の実績の有無に影響されないようにするため)。「毎月定常」と
+ *   設定されている店名は、month自体に実績があればconfirmed、無ければ
+ *   ボーナス払いは半年に1回程度の周期になりがちなことを踏まえ、monthの
+ *   前月から最大BONUS_LOOKBACK_MONTHSヶ月さかのぼった直近の実績を
+ *   estimatedとして採用する。「毎月定常」でない単発のボーナス払いは、
+ *   month自体に実績がある場合のみconfirmedとして反映し、見込みには
+ *   含めない
  * ・引き落とし口座が未設定のカードは集計できないため、unlinkedCreditCards
  *   で未設定であることを呼び出し元に伝える
  */
@@ -452,6 +454,10 @@ export function bankDebitProjection(
     return t.type === "expense" && !t.excludedFromBudget;
   }
 
+  // ボーナス払いは半年に1回程度の周期になりがちなため、毎月定常費用より
+  // 長めにさかのぼって直近の実績を探す
+  const BONUS_LOOKBACK_MONTHS = 7;
+
   const unlinkedCreditCards: string[] = [];
   const creditCardSources = fundingSources.filter((f) => f.kind === "creditCard");
   for (const card of creditCardSources) {
@@ -466,36 +472,39 @@ export function bankDebitProjection(
       )
       .reduce((sum, t) => sum + t.amount, 0);
 
-    // ボーナス払い分: 対象月自体に実績があればそれを採用(毎月定常か否かを問わない)
-    const monthBonusActual = transactions.filter(
-      (t) =>
-        isConfirmedCardExpense(t) &&
-        t.isBonusPayment &&
-        t.sourceInstitutionID === card.id &&
-        isSameMonth(new Date(t.date), month)
+    const cardBonusTx = transactions.filter(
+      (t) => isConfirmedCardExpense(t) && t.isBonusPayment && t.sourceInstitutionID === card.id
     );
+
     let bonusConfirmed = 0;
     let bonusEstimated = 0;
-    if (monthBonusActual.length > 0) {
-      bonusConfirmed = monthBonusActual.reduce((sum, t) => sum + t.amount, 0);
-    } else {
-      // 実績が無ければ、毎月定常と設定されているボーナス払いのみを対象に直近の実績をさかのぼる
-      for (let back = 0; back < MONTHLY_LOOKBACK_MONTHS; back++) {
+
+    // 毎月定常と設定されているボーナス払いは、店名ごとに個別に確定/見込みを判定する
+    // (他の店名の実績の有無に影響されないようにするため、まとめて判定しない)
+    const bonusRecurringKeys = new Set(cardBonusTx.filter((t) => isMonthlyRecurring(t)).map((t) => keyOf(t)));
+    for (const key of bonusRecurringKeys) {
+      const monthActual = cardBonusTx.filter(
+        (t) => keyOf(t) === key && isSameMonth(new Date(t.date), month)
+      );
+      if (monthActual.length > 0) {
+        bonusConfirmed += monthActual.reduce((sum, t) => sum + t.amount, 0);
+        continue;
+      }
+      for (let back = 0; back < BONUS_LOOKBACK_MONTHS; back++) {
         const target = new Date(priorMonth.getFullYear(), priorMonth.getMonth() - back, 1);
-        const inTarget = transactions.filter(
-          (t) =>
-            isConfirmedCardExpense(t) &&
-            t.isBonusPayment &&
-            isMonthlyRecurring(t) &&
-            t.sourceInstitutionID === card.id &&
-            isSameMonth(new Date(t.date), target)
-        );
+        const inTarget = cardBonusTx.filter((t) => keyOf(t) === key && isSameMonth(new Date(t.date), target));
         if (inTarget.length > 0) {
-          bonusEstimated = inTarget.reduce((sum, t) => sum + t.amount, 0);
+          bonusEstimated += inTarget.reduce((sum, t) => sum + t.amount, 0);
           break;
         }
       }
     }
+
+    // 毎月定常でないボーナス払い(単発の大型出費等)は、見込みには含めず、
+    // 対象月自体に実績が計上されている分のみ確定額として反映する
+    bonusConfirmed += cardBonusTx
+      .filter((t) => !isMonthlyRecurring(t) && isSameMonth(new Date(t.date), month))
+      .reduce((sum, t) => sum + t.amount, 0);
 
     if (regularConfirmed === 0 && bonusConfirmed === 0 && bonusEstimated === 0) continue;
 
