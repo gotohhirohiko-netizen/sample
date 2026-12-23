@@ -13,6 +13,7 @@ export default function ProjectionBreakdownView() {
   const { month: monthParam } = useParams<{ month: string }>();
   const month = parseMonthParam(monthParam);
   const [showProportionalList, setShowProportionalList] = useState(false);
+  const [showFixedBudgetList, setShowFixedBudgetList] = useState(false);
   const [importConfirmedAt, setImportConfirmedAt] = useState<Date | null>(null);
   const [linkingKey, setLinkingKey] = useState<string | null>(null);
 
@@ -24,8 +25,17 @@ export default function ProjectionBreakdownView() {
   const recurringOverrides = useLiveQuery(() => db.recurringOverrides.toArray(), []);
   const specificMonthPlans = useLiveQuery(() => db.specificMonthPlans.toArray(), []);
   const merchantAliases = useLiveQuery(() => db.merchantAliases.toArray(), []);
+  const majorCategories = useLiveQuery(() => db.majorCategories.toArray(), []);
+  const subcategories = useLiveQuery(() => db.subcategories.toArray(), []);
 
-  if (!transactions || !recurringOverrides || !specificMonthPlans || !merchantAliases) {
+  if (
+    !transactions ||
+    !recurringOverrides ||
+    !specificMonthPlans ||
+    !merchantAliases ||
+    !majorCategories ||
+    !subcategories
+  ) {
     return <p className="muted">読み込み中...</p>;
   }
 
@@ -35,7 +45,9 @@ export default function ProjectionBreakdownView() {
     recurringOverrides,
     specificMonthPlans,
     importConfirmedAt,
-    merchantAliases
+    merchantAliases,
+    majorCategories,
+    subcategories
   );
 
   const monthExpenseTransactions = transactions.filter(
@@ -216,6 +228,40 @@ export default function ProjectionBreakdownView() {
       </div>
 
       <div className="section card">
+        <div className="section-title">予算枠内費用({formatYen(projection.fixedBudgetActual)})</div>
+        <p className="muted">
+          カテゴリ・予算管理画面で「変動費」をOFFにしたカテゴリの突発扱いの支出です。
+          あらかじめ設定した予算枠内でやりくりする費用として、日割りの延伸はせず今月の実績額をそのまま月末着地予想に計上します。
+        </p>
+        <div className="list" style={{ marginTop: 8 }}>
+          <button
+            type="button"
+            className="list-row"
+            onClick={() => setShowFixedBudgetList((v) => !v)}
+          >
+            <span>実績({formatYen(projection.fixedBudgetActual)})</span>
+            <span className="muted">{showFixedBudgetList ? "▴" : "▾"}</span>
+          </button>
+        </div>
+        {showFixedBudgetList && (
+          <div className="list" style={{ marginTop: 8 }}>
+            {projection.fixedBudgetTransactions.length > 0 ? (
+              projection.fixedBudgetTransactions.map((t) => (
+                <Link key={t.id} to={`/transactions/${t.id}`} className="list-row">
+                  <span>
+                    {formatMonthDay(new Date(t.date))} {t.merchant}
+                  </span>
+                  <span className="muted">{formatYen(t.amount)}</span>
+                </Link>
+              ))
+            ) : (
+              <p className="muted">該当する取引はありません</p>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="section card">
         <div className="section-title">月末着地予想 合計</div>
         <div className="list" style={{ marginTop: 8 }}>
           <div className="list-row">
@@ -229,6 +275,10 @@ export default function ProjectionBreakdownView() {
           <div className="list-row">
             <span>比例費用</span>
             <span className="muted">{formatYen(projection.proportionalProjected)}</span>
+          </div>
+          <div className="list-row">
+            <span>予算枠内費用</span>
+            <span className="muted">{formatYen(projection.fixedBudgetActual)}</span>
           </div>
           <div className="list-row">
             <span>合計</span>

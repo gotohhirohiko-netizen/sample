@@ -18,6 +18,13 @@ export interface MajorCategory {
   id: string;
   name: string; // 例: "食費"
   displayOrder: number;
+  /**
+   * 変動費かどうか(未設定はtrue扱い)。falseの場合、月末着地予想の
+   * 比例費用(日割り延伸)の対象外とし、あらかじめ設定した予算枠内で
+   * やりくりする費用として、実績額をそのまま(延伸せず)月末着地予想に
+   * 計上する
+   */
+  isVariableExpense?: boolean;
 }
 
 /** 小カテゴリ(大カテゴリに紐づく。初期データは docs/requirements.md 8章を参照) */

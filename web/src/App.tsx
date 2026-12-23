@@ -15,6 +15,7 @@ import CategoryDrilldownView from "./views/CategoryDrilldownView";
 import SubcategoryDrilldownView from "./views/SubcategoryDrilldownView";
 import UnclassifiedDrilldownView from "./views/UnclassifiedDrilldownView";
 import TransactionDetailView from "./views/TransactionDetailView";
+import NewTransactionView from "./views/NewTransactionView";
 import ImportSourceSelectView from "./views/ImportSourceSelectView";
 import ImportFilePickerView from "./views/ImportFilePickerView";
 import ExtractionPreviewView from "./views/ExtractionPreviewView";
@@ -62,6 +63,7 @@ function AppContent() {
               path="/budget/:month/:majorCategoryId/:subcategoryId"
               element={<SubcategoryDrilldownView />}
             />
+            <Route path="/transactions/new/:month" element={<NewTransactionView />} />
             <Route path="/transactions/:id" element={<TransactionDetailView />} />
             <Route path="/import" element={<ImportSourceSelectView />} />
             <Route path="/import/file" element={<ImportFilePickerView />} />

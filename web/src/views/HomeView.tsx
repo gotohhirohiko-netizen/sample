@@ -84,7 +84,9 @@ export default function HomeView() {
     recurringOverrides,
     specificMonthPlans,
     importConfirmedAt,
-    merchantAliases
+    merchantAliases,
+    majorCategories,
+    subcategories
   );
   const debitTargetMonth = new Date(month.getFullYear(), month.getMonth() + 1, 1);
   const debitProjection = bankDebitProjection(
@@ -194,6 +196,14 @@ export default function HomeView() {
                 前回取り込み {importDate.getMonth() + 1}/{importDate.getDate()}
               </span>
             )}
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ padding: "4px 10px" }}
+              onClick={() => navigate(`/transactions/new/${monthParam}`)}
+            >
+              手動追加
+            </button>
             <button
               type="button"
               className="btn-secondary"

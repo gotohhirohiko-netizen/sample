@@ -1,9 +1,11 @@
 import type {
   FundingSource,
   InternalTransferMerchant,
+  MajorCategory,
   MerchantAlias,
   RecurringOverride,
   SpecificMonthPlan,
+  Subcategory,
   Transaction,
 } from "../types/models";
 import { merchantMatchKey, resolveMerchantAliasKey } from "./categoryResolver";
@@ -53,7 +55,15 @@ export interface MonthEndProjection {
   proportionalTransactions: Transaction[];
   /** 比例費用を月末まで延伸した予想額 */
   proportionalProjected: number;
-  /** 定常予想 + 比例予想 + 該当月定常予想の合計予想額 */
+  /**
+   * 予算枠内費用(変動費でないカテゴリの突発扱い支出)の今月実績合計。
+   * あらかじめ設定した予算枠内でやりくりする費用として、日割り延伸せず
+   * 実績額をそのまま月末着地予想に計上する
+   */
+  fixedBudgetActual: number;
+  /** fixedBudgetActualの内訳となる取引一覧(日付降順) */
+  fixedBudgetTransactions: Transaction[];
+  /** 定常予想 + 比例予想 + 該当月定常予想 + 予算枠内費用実績の合計予想額 */
   totalProjected: number;
 }
 
@@ -100,11 +110,15 @@ export function effectiveLastImportDate(
  *   (MerchantAlias。一度登録すれば翌月以降も同じ表記の取引が自動的に
  *   統一先として扱われる)。該当月定常の計画には、当月限定の紐付けとして
  *   SpecificMonthPlan.transactionIDも使える(指定時は店名一致より優先)
- * ・それ以外(比例的な支出)は、前回取り込み日の前日分までの実績を日割りで
- *   月末まで延伸する。「今日(または前回取り込み日)」当日はまだ取り込みが
+ * ・それ以外(比例的な支出)は、カテゴリ(大カテゴリ)が変動費かどうかで
+ *   扱いを分ける。変動費(isVariableExpense、未設定はtrue扱い)の
+ *   カテゴリは、前回取り込み日の前日分までの実績を日割りで月末まで
+ *   延伸する。「今日(または前回取り込み日)」当日はまだ取り込みが
  *   完了していない可能性があるため、実績の集計・日割り計算のいずれからも
  *   除外する(月末当日に実行しても、月末着地予想が実績と同額になって
- *   しまわないようにするため)
+ *   しまわないようにするため)。変動費でないカテゴリ(あらかじめ設定した
+ *   予算枠内でやりくりする費用)は、日割り延伸せず今月の実績額をそのまま
+ *   月末着地予想に計上する(fixedBudgetActual)
  *
  * 今月以外の月ではnullを返す(月末予想が意味を持たないため)。
  */
@@ -114,7 +128,9 @@ export function monthEndExpenseProjection(
   recurringOverrides: RecurringOverride[],
   specificMonthPlans: SpecificMonthPlan[] = [],
   lastImportConfirmedAt: Date | null = null,
-  merchantAliases: MerchantAlias[] = []
+  merchantAliases: MerchantAlias[] = [],
+  majorCategories: MajorCategory[] = [],
+  subcategories: Subcategory[] = []
 ): MonthEndProjection | null {
   const today = new Date();
   if (!isSameMonth(month, today)) return null;
@@ -123,6 +139,14 @@ export function monthEndExpenseProjection(
 
   function keyOf(t: Transaction): string {
     return resolveMerchantAliasKey(merchantMatchKey(t.merchant), merchantAliases);
+  }
+
+  function isVariableExpenseTransaction(t: Transaction): boolean {
+    if (t.subcategoryID == null) return true;
+    const sub = subcategories.find((s) => s.id === t.subcategoryID);
+    if (!sub) return true;
+    const major = majorCategories.find((m) => m.id === sub.majorCategoryID);
+    return major?.isVariableExpense ?? true;
   }
 
   function isRelevantExpense(t: Transaction, target: Date): boolean {
@@ -221,17 +245,21 @@ export function monthEndExpenseProjection(
     specificPlansThisMonth.map((p) => p.transactionID).filter((id): id is string => !!id)
   );
 
-  const proportionalTransactions = transactions
-    .filter(
-      (t) =>
-        isRelevantExpense(t, month) &&
-        typeOf(t) === "spontaneous" &&
-        !linkedTransactionIDs.has(t.id) &&
-        new Date(t.date).getDate() <= daysElapsed
-    )
+  const spontaneousThisMonth = transactions.filter(
+    (t) =>
+      isRelevantExpense(t, month) && typeOf(t) === "spontaneous" && !linkedTransactionIDs.has(t.id)
+  );
+
+  const proportionalTransactions = spontaneousThisMonth
+    .filter((t) => isVariableExpenseTransaction(t) && new Date(t.date).getDate() <= daysElapsed)
     .sort((a, b) => b.date.localeCompare(a.date));
   const proportionalActual = proportionalTransactions.reduce((sum, t) => sum + t.amount, 0);
   const proportionalProjected = (proportionalActual / daysElapsed) * totalDays;
+
+  const fixedBudgetTransactions = spontaneousThisMonth
+    .filter((t) => !isVariableExpenseTransaction(t))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const fixedBudgetActual = fixedBudgetTransactions.reduce((sum, t) => sum + t.amount, 0);
 
   const specificActualThisMonth = transactions.filter(
     (t) => isRelevantExpense(t, month) && typeOf(t) === "specific" && !linkedTransactionIDs.has(t.id)
@@ -291,7 +319,9 @@ export function monthEndExpenseProjection(
     proportionalActual,
     proportionalTransactions,
     proportionalProjected,
-    totalProjected: recurringProjected + proportionalProjected + specificProjected,
+    fixedBudgetActual,
+    fixedBudgetTransactions,
+    totalProjected: recurringProjected + proportionalProjected + specificProjected + fixedBudgetActual,
   };
 }
 

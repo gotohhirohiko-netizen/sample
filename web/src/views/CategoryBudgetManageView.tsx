@@ -148,6 +148,10 @@ export default function CategoryBudgetManageView() {
     if (editingPlanId === id) resetPlanForm();
   }
 
+  async function toggleVariableExpense(majorCategoryID: string, checked: boolean) {
+    await db.majorCategories.update(majorCategoryID, { isVariableExpense: checked });
+  }
+
   async function addSubcategory(majorCategoryID: string) {
     if (!subcategories || newSubName.trim() === "") return;
     const siblings = subcategories.filter((s) => s.majorCategoryID === majorCategoryID);
@@ -307,6 +311,21 @@ export default function CategoryBudgetManageView() {
                   <p className="muted">
                     複数の期間の予算計画を持てます。過去月の実績評価には遡って影響しません
                   </p>
+
+                  <div className="form-row" style={{ marginTop: 16 }}>
+                    <label className="filter-row">
+                      <input
+                        type="checkbox"
+                        checked={major.isVariableExpense ?? true}
+                        onChange={(e) => toggleVariableExpense(major.id, e.target.checked)}
+                      />
+                      変動費(月末着地予想の比例費用に反映する)
+                    </label>
+                    <p className="muted">
+                      OFFにすると、あらかじめ設定した予算枠内でやりくりする費用として扱い、
+                      月末着地予想では日割り延伸せず今月の実績額をそのまま計上します
+                    </p>
+                  </div>
 
                   <div className="section-title" style={{ marginTop: 16 }}>
                     小カテゴリ
