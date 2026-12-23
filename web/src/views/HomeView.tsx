@@ -328,14 +328,14 @@ export default function HomeView() {
       {nextMonthDebits && (
         <div className="section card">
           <div className="section-title">翌月の引き落とし予想({nextMonthLabel})</div>
-          {nextMonthDebits.length === 0 ? (
-            <p className="muted">予想できる毎月定常費用がありません</p>
+          {nextMonthDebits.accounts.length === 0 ? (
+            <p className="muted">予想できる費用がありません</p>
           ) : (
             <>
               <p className="muted">
-                電気代等、銀行口座から直接引き落とされる毎月定常費用の過去実績から、来月分を口座ごとに見積もったものです
+                電気代等の毎月定常費用(過去実績から推定)と、クレジットカードの今月分利用額(確定分のみ)を、引き落とし口座ごとに見積もったものです
               </p>
-              {nextMonthDebits.map((bucket) => (
+              {nextMonthDebits.accounts.map((bucket) => (
                 <div key={bucket.fundingSourceID} style={{ marginTop: 12 }}>
                   <div style={{ display: "flex", justifyContent: "space-between" }}>
                     <strong>{bucket.fundingSourceName}</strong>
@@ -365,6 +365,12 @@ export default function HomeView() {
                 </div>
               ))}
             </>
+          )}
+          {nextMonthDebits.unlinkedCreditCards.length > 0 && (
+            <p className="muted" style={{ marginTop: 12 }}>
+              {nextMonthDebits.unlinkedCreditCards.join("、")}は引き落とし口座が未設定のため、この見積もりに含まれていません。
+              <Link to="/settings/sources">取り込み元管理</Link>で引き落とし口座を設定してください。
+            </p>
           )}
         </div>
       )}

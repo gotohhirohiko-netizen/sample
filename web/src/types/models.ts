@@ -237,6 +237,9 @@ export interface FundingSource {
   statementDeepLinkURL: string; // launchType="url"の場合、明細ページへの直リンク
   shortcutName?: string; // launchType="shortcut"の場合、shortcuts://run-shortcutで起動するショートカット名
   displayOrder: number; // 取り込み元選択画面・管理画面での並び順
+  /** kind="creditCard"の場合、このカードの請求が引き落とされる銀行口座(別のFundingSource.id)。
+   * 翌月の引き落とし予想でカード請求額をどの口座に合算するかの判定に使う(未設定は紐付けなし) */
+  linkedBankAccountID?: string;
 }
 
 /** 月次サマリー(対予算・対収入。docs/design.md 3.3) */

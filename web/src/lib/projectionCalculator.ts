@@ -313,8 +313,14 @@ export interface NextMonthBankAccountDebitProjection {
 /** 毎月定常費用について、来月分の金額を推定する際にさかのぼる最大月数 */
 const MONTHLY_LOOKBACK_MONTHS = 3;
 
+export interface NextMonthDebitProjectionResult {
+  accounts: NextMonthBankAccountDebitProjection[];
+  /** 引き落とし口座(linkedBankAccountID)が未設定のため集計から除外したクレジットカード名 */
+  unlinkedCreditCards: string[];
+}
+
 /**
- * 来月、銀行口座(取り込み元の種別がbankAccount)から直接引き落とされると
+ * 来月、銀行口座(取り込み元の種別がbankAccount)から引き落とされると
  * 見込まれる費用の合計を、口座ごとに計算する(要件: 電気代等の銀行口座
  * 直接引き落としは当月にいきなり引き落とされるため、前月以前の履歴から
  * 来月分を見越して、引き落とし用の口座にいくら入れておくべきか把握したい)。
@@ -326,8 +332,12 @@ const MONTHLY_LOOKBACK_MONTHS = 3;
  * ・該当月定常費用(SpecificMonthPlan)は、来月分の計画があればその金額を
  *   そのまま合算する(未発生のため発生日は推定しない)
  * ・いずれも、その店名の直近の取引の取り込み元がbankAccount種別の場合のみ
- *   対象とする(クレジットカード払いの費用は対象外。クレジットカードの
- *   翌月請求額は別の集計になるため、ここでは扱わない)
+ *   対象とする
+ * ・クレジットカードは、今月の利用額(確定済みの実績のみ。月末までの延伸予想は
+ *   不確実なため行わない)がそのまま翌月の引き落としになるため、カードごとに
+ *   設定した引き落とし口座(FundingSource.linkedBankAccountID)の内訳として
+ *   合算する。引き落とし口座が未設定のカードは集計できないため、
+ *   unlinkedCreditCardsで未設定であることを呼び出し元に伝える
  *
  * 今月以外の月ではnullを返す(来月予想が意味を持たないため)。
  */
@@ -338,7 +348,7 @@ export function nextMonthBankDebitProjection(
   specificMonthPlans: SpecificMonthPlan[],
   merchantAliases: MerchantAlias[],
   fundingSources: FundingSource[]
-): NextMonthBankAccountDebitProjection[] | null {
+): NextMonthDebitProjectionResult | null {
   const today = new Date();
   if (!isSameMonth(month, today)) return null;
 
@@ -428,7 +438,36 @@ export function nextMonthBankDebitProjection(
     });
   }
 
-  return Array.from(buckets.values())
+  const unlinkedCreditCards: string[] = [];
+  const creditCardSources = fundingSources.filter((f) => f.kind === "creditCard");
+  for (const card of creditCardSources) {
+    const confirmedAmount = transactions
+      .filter(
+        (t) =>
+          isRelevantExpense(t) && t.sourceInstitutionID === card.id && isSameMonth(new Date(t.date), month)
+      )
+      .reduce((sum, t) => sum + t.amount, 0);
+    if (confirmedAmount === 0) continue;
+
+    const bankAccount = card.linkedBankAccountID
+      ? fundingSources.find((f) => f.id === card.linkedBankAccountID && f.kind === "bankAccount")
+      : undefined;
+    if (!bankAccount) {
+      unlinkedCreditCards.push(card.displayName);
+      continue;
+    }
+
+    addToBucket(bankAccount, {
+      merchant: `${card.displayName}(今月分請求・確定分のみ)`,
+      key: `card:${card.id}`,
+      amount: confirmedAmount,
+      expectedDate: null,
+    });
+  }
+
+  const accounts = Array.from(buckets.values())
     .map((b) => ({ ...b, breakdown: [...b.breakdown].sort((a, b2) => b2.amount - a.amount) }))
     .sort((a, b) => b.total - a.total);
+
+  return { accounts, unlinkedCreditCards };
 }
